@@ -1,1 +1,81 @@
 # Tuya Local
+
+A Home Assistant custom integration (HACS) that controls Tuya devices **directly over your LAN**. Home Assistant talks to the device on TCP port 6668. Nothing is sent to the Tuya cloud while it runs.
+
+> Status: early (0.1.0). Switches and lights (on/off, brightness, color temperature). Tested against a simulated device and cross-checked against the `tinytuya` codec; not yet validated on real hardware.
+
+## How it works
+
+| | Tuya Cloud integration | Tuya Local (this) |
+|---|---|---|
+| Path | HA → internet → Tuya → internet → device | HA → LAN → device |
+| Works offline | No | Yes |
+| Latency | Hundreds of ms to seconds | Tens of ms |
+| Needs | Tuya account link | Device ID, IP and local key |
+
+Under the hood (`custom_components/tuya_local/`):
+
+- `protocol.py`: pure frame codec. Tuya protocol **v3.3** (CRC32, AES-128-ECB) and **v3.4** (HMAC-SHA256, per-connection session key negotiated from two nonces).
+- `client.py`: asyncio TCP client for port 6668. It sends heartbeats, queries and commands datapoints (DPS), and receives pushed status updates.
+- `coordinator.py`: a `DataUpdateCoordinator`. It polls every 30 s, reconnects on the next refresh after a drop, and marks entities unavailable while the device is unreachable.
+- `profiles.py`: maps a device's DPS onto Home Assistant features (see below).
+- `config_flow.py` / `discovery.py`: UDP broadcast discovery and manual setup.
+
+The local key is the only secret and it never leaves your Home Assistant config. A device only accepts **one** local TCP connection at a time, so close the Tuya / Smart Life app's LAN mode and any other local tool while this is connected.
+
+## Installation (HACS)
+
+1. HACS → ⋮ → **Custom repositories** → add `https://github.com/luizbon/ha-tuya-local`, category **Integration**.
+2. Install **Tuya Local** and restart Home Assistant.
+3. **Settings → Devices & services → Add integration → Tuya Local**.
+
+Manual install: copy `custom_components/tuya_local` into your config's `custom_components` folder.
+
+## Getting the device ID and local key
+
+Each device has a random 16-character local key, issued by Tuya at pairing. You need it once.
+
+1. Pair the device with the Tuya Smart / Smart Life app.
+2. Create a free cloud project at [iot.tuya.com](https://iot.tuya.com) and link your app account (*Devices → Link App Account*).
+3. Open the project's device list: it shows each **Device ID**. The local key is under *API Explorer → Device Management → Query Device Details* (`local_key`), or run `python -m tinytuya wizard`.
+4. Re-pairing a device generates a new local key.
+
+No Apify account or other third party service is needed.
+
+## Configuration
+
+Add the integration and choose:
+
+- **Discover on my network**: listens for the device's UDP broadcasts for a few seconds, then asks for the key. It fills in IP, device ID and protocol version.
+- **Enter details manually**: host / IP, device ID, local key, protocol version (`3.3` or `3.4`) and device type.
+
+The flow connects and queries the device before saving, so a wrong IP, key or version is reported immediately. Give the device a DHCP reservation so its IP does not change.
+
+### Device types (profiles)
+
+| Profile | Entity | DPS |
+|---|---|---|
+| `switch` | switch | 1 = on/off |
+| `light_dimmer` | light | 1 = on/off, 2 = brightness (10-1000) |
+| `light_cct` | light | 20 = on/off, 22 = brightness (10-1000), 23 = color temp (0 warm - 1000 cool, 2700-6500 K) |
+
+More devices need only a new `DeviceProfile` entry in `profiles.py`.
+
+## Development
+
+```
+pip install -r requirements_test.txt
+pytest
+```
+
+Tests run a fake device that speaks v3.3 and v3.4 over a localhost TCP socket. No real device or Home Assistant instance is touched.
+
+## Limitations
+
+- Protocol 3.5 (GCM) devices are not supported yet.
+- One entity per config entry; no color (HS) lights, sensors or multi-gang switches yet.
+- Brand assets must be added to [home-assistant/brands](https://github.com/home-assistant/brands) before HACS default-store listing.
+
+## License
+
+MIT

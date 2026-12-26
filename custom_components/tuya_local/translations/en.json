@@ -1,0 +1,33 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add Tuya device",
+        "menu_options": {"discover": "Discover on my network", "manual": "Enter details manually"}
+      },
+      "discover": {
+        "title": "Discovered devices",
+        "data": {"device_id": "Device"}
+      },
+      "manual": {
+        "title": "Device details",
+        "description": "The local key is obtained once from the Tuya IoT platform; see the README.",
+        "data": {
+          "name": "Name",
+          "host": "Host / IP address",
+          "device_id": "Device ID",
+          "local_key": "Local key",
+          "protocol_version": "Protocol version",
+          "profile": "Device type"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to the device on port 6668.",
+      "invalid_auth": "The device rejected the local key (or the protocol version is wrong).",
+      "invalid_local_key": "The local key must be exactly 16 characters.",
+      "no_devices_found": "No new devices were found; enter the details manually."
+    },
+    "abort": {"already_configured": "This device is already configured."}
+  }
+}

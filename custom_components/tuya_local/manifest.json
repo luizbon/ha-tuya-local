@@ -1,0 +1,12 @@
+{
+  "domain": "tuya_local",
+  "name": "Tuya Local",
+  "codeowners": ["@luizbon"],
+  "config_flow": true,
+  "documentation": "https://github.com/luizbon/ha-tuya-local",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/luizbon/ha-tuya-local/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
