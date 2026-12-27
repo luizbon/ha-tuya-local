@@ -20,6 +20,12 @@ from .detect import Detection, Unsupported
 from .discovery import DiscoveredDevice
 
 
+NOT_SEEN_TEXT = (
+    "in your account but not heard on the LAN (off at the wall, on another network or VLAN, or UDP broadcasts "
+    "blocked): you will be asked for its IP address"
+)
+
+
 class Status(StrEnum):
     READY = "ready"  # supported and seen on the LAN: nothing to fix
     NEEDS_IP = "needs_ip"  # supported, but not heard on the LAN: the user types its address
@@ -46,7 +52,7 @@ class ImportItem:
     def label(self) -> str:
         detail = {
             Status.READY: f"ready, {self.host}, protocol {self.version}",
-            Status.NEEDS_IP: "on the cloud, not seen on the LAN: you will be asked for its IP address",
+            Status.NEEDS_IP: NOT_SEEN_TEXT,
             Status.LAN_ONLY: f"seen on the LAN at {self.host}, but not in this account",
             Status.ADDED: "already added",
             Status.UNSUPPORTED: "unsupported",
@@ -80,7 +86,7 @@ def _plan_one(dev: CloudDevice, heard: DiscoveredDevice | None, configured: bool
     if heard is None:
         return ImportItem(status=Status.NEEDS_IP, reason=caveat, **base)
     if heard.version not in p.SUPPORTED_VERSIONS:
-        return ImportItem(status=Status.UNSUPPORTED, reason=f"protocol {heard.version} is not supported", **base)
+        return ImportItem(status=Status.UNSUPPORTED, reason=f"protocol {heard.version} is not supported (3.3, 3.4 and 3.5 are)", **base)
     return ImportItem(status=Status.READY, host=heard.host, version=heard.version, reason=caveat, **base)
 
 

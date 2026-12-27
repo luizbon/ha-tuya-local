@@ -181,11 +181,11 @@ async def test_list_merges_account_and_network_with_a_status_for_each(hass):
     r = await to_pick(hass)
     assert options(r) == {
         "plug1": "Plug (Smart Plug): ready, 192.168.1.50, protocol 3.4",
-        "lamp1": "Lamp (Bulb): on the cloud, not seen on the LAN: you will be asked for its IP address",
+        "lamp1": "Lamp (Bulb): in your account but not heard on the LAN (off at the wall, on another network or VLAN, or UDP broadcasts blocked): you will be asked for its IP address",
     }
     assert defaults(r)["devices"] == ["plug1"] and defaults(r)["rescan"] is False and defaults(r)["forget_login"] is False
     text = r["description_placeholders"]["skipped"]
-    assert "Door (Lock): unsupported: locks are not supported" in text
+    assert "Door (Lock): unsupported: Wi-Fi/battery door locks sleep" in text
     assert "stranger: seen on the LAN at 192.168.1.99, but not in this account" in text
     assert "v35: seen on the LAN" in text
 
@@ -205,7 +205,7 @@ async def test_nothing_ticked_asks_again(hass):
 
 async def test_list_is_still_shown_when_nothing_can_be_imported_so_the_network_can_be_rescanned(hass):
     r = await to_pick(hass, [LOCK], lan={})
-    assert options(r) == {} and "locks are not supported" in r["description_placeholders"]["skipped"]
+    assert options(r) == {} and "door locks sleep" in r["description_placeholders"]["skipped"]
 
 
 async def test_chosen_devices_are_imported_in_one_go_after_a_single_qr_scan(hass, caplog):
@@ -331,7 +331,7 @@ async def test_single_device_connection_errors_keep_the_form(hass):
 
 async def test_rescan_listens_again_without_a_qr_scan_and_keeps_ticks(hass):
     r = await to_pick(hass, [PLUG, LAMP], lan={})
-    assert defaults(r)["devices"] == [] and "not seen on the LAN" in options(r)["plug1"]
+    assert defaults(r)["devices"] == [] and "not heard on the LAN" in options(r)["plug1"]
     with patch.object(cloud, "poll_login") as poll, patch.object(cloud, "request_qr") as qr, \
          patch(f"{CF}.async_discover", return_value={"lamp1": DiscoveredDevice("lamp1", "10.0.0.9", "3.3")}) as disc:
         r = await tick(hass, r, ["lamp1"], rescan=True)
@@ -340,7 +340,7 @@ async def test_rescan_listens_again_without_a_qr_scan_and_keeps_ticks(hass):
     qr.assert_not_called()
     assert r["step_id"] == "smartlife_pick" and not r.get("errors")
     assert defaults(r)["devices"] == ["lamp1"] and "ready, 10.0.0.9" in options(r)["lamp1"]
-    assert "not seen" in options(r)["plug1"]
+    assert "not heard" in options(r)["plug1"]
 
 
 async def test_scan_updates_the_stored_ip_of_an_added_device_that_moved(hass):

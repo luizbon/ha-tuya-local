@@ -1,4 +1,4 @@
-"""A minimal in-process Tuya device speaking v3.3 / v3.4 over a real localhost TCP socket."""
+"""A minimal in-process Tuya device speaking v3.3 / v3.4 / v3.5 over a real localhost TCP socket."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import os
 import struct
 
 from custom_components.tuya_lan import protocol as p
+from custom_components.tuya_lan.client import read_raw_frame
 
 
 class FakeDevice:
@@ -39,13 +40,7 @@ class FakeDevice:
     # -- device side framing: responses carry a return code ----------------
 
     def _reply(self, cmd: int, seq: int, plain: bytes, retcode: int = 0) -> bytes:
-        c = self.codec
-        prefix = b"" if cmd in p.NO_VERSION_HEADER else c._header
-        if self.version == "3.4":
-            payload = p.aes_encrypt(c.key, prefix + plain)
-        else:
-            payload = (prefix + p.aes_encrypt(c.key, plain)) if plain else b""
-        return p.build_frame(cmd, seq, struct.pack(">I", retcode) + payload, self.version, c.key)
+        return self.codec.encode(cmd, seq, plain, retcode=retcode)
 
     def push(self, dps: dict) -> None:
         """Send an unsolicited status frame to all clients."""
@@ -60,11 +55,10 @@ class FakeDevice:
         local_nonce = b""
         try:
             while True:
-                header = await reader.readexactly(p.HEADER_LEN)
-                seq, cmd, length = p.parse_header(header)
-                rest = await reader.readexactly(length)
-                frame = p.parse_frame(header, rest, self.version, self.codec.key, from_device=False)
-                plain = self.codec.decode(frame.payload)
+                header, rest = await read_raw_frame(reader)
+                frame = self.codec.parse(header, rest, from_device=False)
+                seq, cmd = frame.seq, frame.cmd
+                plain = self.codec.decode(frame.payload, cmd)
                 if cmd == p.SESS_KEY_NEG_START:
                     local_nonce = plain
                     remote_nonce = os.urandom(16)
@@ -75,7 +69,7 @@ class FakeDevice:
                 if cmd == p.SESS_KEY_NEG_FINISH:
                     assert plain == p.hmac_sha256(self.codec.local_key, self._remote_nonce)
                     mixed = bytes(a ^ b for a, b in zip(local_nonce, self._remote_nonce))
-                    self.codec.session_key = p.aes_encrypt_raw(self.codec.local_key, mixed)
+                    self.codec.session_key = p.derive_session_key(self.version, self.codec.local_key, local_nonce, mixed)
                     continue
                 data = p.parse_json(plain) if plain else None
                 self.received.append((cmd, data))

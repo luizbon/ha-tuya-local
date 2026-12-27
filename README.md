@@ -2,7 +2,7 @@
 
 A Home Assistant custom integration (HACS) that controls Tuya devices **directly over your LAN**. Home Assistant talks to the device on TCP port 6668. Nothing is sent to the Tuya cloud while it runs.
 
-> Status: early (0.1.0). Switches and lights (on/off, brightness, color temperature). Tested against a simulated device and cross-checked against the `tinytuya` codec; not yet validated on real hardware.
+> Status: early (0.2.0). Switches, lights (on/off, brightness, color temperature, RGB colour) and EV charger datapoints, over protocol 3.3, 3.4 and 3.5. Tested against simulated devices and cross-checked against `tinytuya` (frames, session keys, discovery, colour encodings); not yet validated on real hardware.
 
 ## How it works
 
@@ -15,11 +15,11 @@ A Home Assistant custom integration (HACS) that controls Tuya devices **directly
 
 Under the hood (`custom_components/tuya_lan/`):
 
-- `protocol.py`: pure frame codec. Tuya protocol **v3.3** (CRC32, AES-128-ECB) and **v3.4** (HMAC-SHA256, per-connection session key negotiated from two nonces).
+- `protocol.py`: pure frame codec. Tuya protocol **v3.3** (CRC32, AES-128-ECB), **v3.4** (HMAC-SHA256, per-connection session key negotiated from two nonces) and **v3.5** (`0x6699` frames, AES-128-GCM, session key negotiated the same way).
 - `client.py`: asyncio TCP client for port 6668. It sends heartbeats, queries and commands datapoints (DPS), and receives pushed status updates.
 - `coordinator.py`: a `DataUpdateCoordinator`. It polls every 30 s, reconnects on the next refresh after a drop, and marks entities unavailable while the device is unreachable.
 - `profiles.py`: maps a device's DPS onto Home Assistant features (see below).
-- `config_flow.py` / `discovery.py`: UDP broadcast discovery and manual setup.
+- `config_flow.py` / `discovery.py`: UDP discovery (including the port 7000 request v3.5 devices answer) and manual setup.
 
 The local key is the only secret and it never leaves your Home Assistant config. A device only accepts **one** local TCP connection at a time, so close the Tuya / Smart Life app's LAN mode and any other local tool while this is connected.
 
@@ -41,12 +41,12 @@ Each device has a random 16-character local key, issued by Tuya at pairing (re-p
 2. **The network is scanned** (UDP broadcasts) for the devices' IP addresses and protocol versions.
 3. **Tick the devices to import.** The list merges your account (name, type, local key, datapoints) with the network by device ID and shows each device's status:
    - **ready**: in your account and seen on the LAN, with IP and protocol pre-filled (pre-ticked);
-   - **on the cloud, not seen on the LAN**: tickable; you are asked for its IP address;
-   - **seen on the LAN but not in this account**, **unsupported** (locks, chargers, sensors, battery devices, sub-devices, devices without datapoints for a switch or light, protocol 3.5) and **already added**: shown with the reason, not offered.
+   - **in your account but not heard on the LAN** (off at the wall, on another network or VLAN, or UDP broadcasts blocked): tickable; you are asked for its IP address, and the protocol version defaults to **auto** (the integration tries 3.5, 3.4, then 3.3 and keeps the one that answers);
+   - **seen on the LAN but not in this account**, **unsupported** (locks, sensors, battery devices, sub-devices, devices without datapoints for a switch, light or charger, protocols older than 3.3) and **already added**: shown with the reason, not offered.
    Tick **Rescan the network** and submit to listen again without a new QR scan.
 4. **All chosen devices are imported in one go**, each as its own entry. A device that cannot be reached or rejects its key is reported and does not block the others. If you pick a single device you get the confirmation form (name, IP, protocol, type) instead.
 
-The device type (switch, dimmable light, tunable white light) and the datapoint numbers are taken from the cloud metadata, so a light that uses non-default datapoint IDs works without changes; you only fix what could not be detected (usually an IP address).
+The device type (switch, dimmable light, tunable white light, colour light, EV charger) and the datapoint numbers are taken from the cloud metadata, so a light that uses non-default datapoint IDs works without changes; you only fix what could not be detected (usually an IP address).
 
 *What is remembered.* The login token is used once to read the device list and is then expired; it is never saved or logged. The device list (names, types and **local keys**) is kept **in memory only** after a scan, so the next import skips the QR step. It lasts until Home Assistant restarts or you tick **Forget the Smart Life device list** in the list step; there is no timer. Nothing is written to disk except the config entries you create, which hold device ID, local key, host, protocol version, device type and detected datapoints.
 
@@ -71,7 +71,7 @@ Add the integration and choose:
 
 - **Import from Smart Life**: the multi-device flow above.
 - **Add one discovered device**: listens for the device's UDP broadcasts for a few seconds, then asks for the key. It fills in IP, device ID and protocol version.
-- **Enter details manually**: host / IP, device ID, local key, protocol version (`3.3` or `3.4`) and device type.
+- **Enter details manually**: host / IP, device ID, local key, protocol version (`auto`, `3.3`, `3.4` or `3.5`) and device type.
 
 The flow connects and queries the device before saving, so a wrong IP, key or version is reported immediately. Give the device a DHCP reservation so its IP does not change.
 
@@ -82,8 +82,23 @@ The flow connects and queries the device before saving, so a wrong IP, key or ve
 | `switch` | switch | 1 = on/off |
 | `light_dimmer` | light | 1 = on/off, 2 = brightness (10-1000) |
 | `light_cct` | light | 20 = on/off, 22 = brightness (10-1000), 23 = color temp (0 warm - 1000 cool, 2700-6500 K) |
+| `light_rgb` | light | as `light_cct`, plus 21 = mode (`white` / `colour`) and 24 = colour (hue + saturation) |
+| `generic` | switch, sensor, binary sensor, number, select | one entity per datapoint the cloud lists (EV chargers); only from a Smart Life import |
+
+**Colour.** Tuya lights use one of two layouts, and both work: the newer one (DPs 20-24, colour as `hhhhssssvvvv`, values 10-1000) and the older one (DPs 1-5, colour as `rrggbbhhhhssvv`, values 25-255). The cloud import records the colour and mode datapoints. **Lights you already added need no re-import:** at start-up the integration looks at what the device reports (a colour string on the layout's colour datapoint and a mode name on its mode datapoint) and turns colour on. Colour mode appears next to color temperature, so Adaptive Lighting and the colour picker work. In colour mode, brightness is the colour's value; asking for a colour temperature switches the light back to white mode.
+
+**EV chargers (`generic`).** A charger is shown with exactly what its cloud datapoint list supports: writable on/off points become switches, writable enums selects, writable integers numbers (limited to the cloud's min/max, scaled, with units), and read-only points sensors (energy, current and voltage get Home Assistant's device and state classes). Points the cloud lists but a charger never uses (`switch`, `status`) are left out. For example `charging_operation` (OpenCharging / CloseCharging) is a select, `device_state` and `device_consumption` are sensors, and `set10a` is a number from 6 to 10 A. **Nothing starts, stops or limits charging by itself**: every write is a person (or an automation they wrote) choosing an option or value. A write-only select such as `charging_operation` shows what was last chosen, not the charger's real state; use the state sensor for that.
 
 More devices need only a new `DeviceProfile` entry in `profiles.py`.
+
+### Protocol 3.5 and discovery
+
+Protocol 3.5 devices (some newer downlights, the EV charger box) use AES-GCM frames and a GCM session key. They often do not announce themselves on UDP 6666/6667 the way older ones do, so a scan also broadcasts TinyTuya's request to UDP port 7000 from each network interface, and the background listener repeats it once a minute so an added 3.5 device is followed to a new IP. A device that is still not heard is listed as "not heard on the LAN" with the likely reasons; you can add it by IP (protocol `auto`).
+
+### Devices that cannot be added
+
+- **Battery Wi-Fi door locks** sleep between wake-ups and do not keep a LAN connection open; they only call out to the Tuya cloud. There is no LAN endpoint to connect to, so the import lists them as unsupported with that reason, and no lock control is offered.
+- Sensors, battery devices and Zigbee/Bluetooth sub-devices are listed with their reason too.
 
 ## Development
 
@@ -92,12 +107,12 @@ pip install -r requirements_test.txt
 pytest
 ```
 
-Tests run a fake device that speaks v3.3 and v3.4 over a localhost TCP socket. No real device or Home Assistant instance is touched.
+Tests run a fake device that speaks v3.3, v3.4 and v3.5 over a localhost TCP socket, and compare frames, session keys, UDP discovery packets and colour strings with the `tinytuya` library (a test-only dependency); a real `tinytuya` client also talks to the fake v3.5 device. No real device or Home Assistant instance is touched.
 
 ## Limitations
 
-- Protocol 3.5 (GCM) devices are not supported yet.
-- One entity per config entry; no color (HS) lights, sensors or multi-gang switches yet.
+- One main entity per config entry (generic devices get one per datapoint); no multi-gang switches or scene/music light modes yet.
+- Locks are not supported (see above).
 - Brand assets must be added to [home-assistant/brands](https://github.com/home-assistant/brands) before HACS default-store listing.
 
 ## License

@@ -82,6 +82,53 @@ async def test_manual_flow_errors_then_recovers(hass, exc, error):
     assert r["type"] is FlowResultType.CREATE_ENTRY
 
 
+async def test_auto_protocol_finds_the_version_the_device_speaks(hass):
+    d = FakeDevice(KEY, "3.5", {"1": False})
+    await d.start()
+    try:
+        r = await _to_manual(hass)
+        with patch("custom_components.tuya_lan.config_flow.validate_connection.__defaults__", (d.port,)), \
+             patch("custom_components.tuya_lan.async_setup_entry", return_value=True):
+            r = await hass.config_entries.flow.async_configure(r["flow_id"], form_input(protocol_version="auto"))
+    finally:
+        await d.stop()
+    assert r["type"] is FlowResultType.CREATE_ENTRY and r["data"]["protocol_version"] == "3.5"
+
+
+async def test_check_connection_auto_tries_newest_first_and_stops_when_unreachable():
+    from custom_components.tuya_lan.config_flow import check_connection
+
+    tried = []
+
+    async def fake(host, dev, key, version):
+        tried.append(version)
+        if version != "3.3":
+            raise p.TuyaProtocolError("not this one")
+
+    with patch("custom_components.tuya_lan.config_flow.validate_connection", fake):
+        assert await check_connection("h", "d", KEY, "auto") == "3.3"
+        assert tried == ["3.5", "3.4", "3.3"]
+    tried.clear()
+    with patch("custom_components.tuya_lan.config_flow.validate_connection", fake), pytest.raises(p.TuyaProtocolError):
+        await check_connection("h", "d", KEY, "3.4")  # a version chosen by hand is tried alone
+    assert tried == ["3.4"]
+    tried.clear()
+
+    async def unreachable(host, dev, key, version):
+        tried.append(version)
+        raise p.TuyaUnreachable("no route")
+
+    with patch("custom_components.tuya_lan.config_flow.validate_connection", unreachable), pytest.raises(p.TuyaUnreachable):
+        await check_connection("h", "d", KEY, "auto")
+    assert tried == ["3.5"]
+
+    async def wrong_key(host, dev, key, version):
+        raise p.TuyaAuthError("key") if version == "3.4" else p.TuyaProtocolError("junk")
+
+    with patch("custom_components.tuya_lan.config_flow.validate_connection", wrong_key), pytest.raises(p.TuyaAuthError):
+        await check_connection("h", "d", KEY, "auto")
+
+
 async def test_bad_key_length(hass):
     r = await _to_manual(hass)
     r = await hass.config_entries.flow.async_configure(r["flow_id"], form_input(local_key="short"))
@@ -210,7 +257,7 @@ async def test_watcher_is_shared_and_stopped_with_the_last_entry(hass, device):
     started, stopped = [], []
 
     class Watcher:
-        def __init__(self, on_device):
+        def __init__(self, on_device, **kwargs):
             self.on_device = on_device
 
         async def async_start(self):

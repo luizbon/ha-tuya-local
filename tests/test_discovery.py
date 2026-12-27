@@ -1,7 +1,22 @@
+import asyncio
 import json
+import socket
+
+import pytest
+import tinytuya
+from tinytuya.core import command_types as CT
+from tinytuya.core import header as H
+from tinytuya.core.message_helper import TuyaMessage, pack_message
 
 from custom_components.tuya_lan import protocol as p
-from custom_components.tuya_lan.discovery import parse_broadcast
+from custom_components.tuya_lan.discovery import (
+    DiscoveredDevice,
+    DiscoveryWatcher,
+    RequestTarget,
+    async_discover,
+    build_request,
+    parse_broadcast,
+)
 
 
 def datagram(info: dict, encrypt=True) -> bytes:
@@ -23,11 +38,6 @@ def test_garbage_ignored():
 
 
 async def test_async_discover_collects_broadcasts(socket_enabled):
-    import asyncio
-    import socket
-
-    from custom_components.tuya_lan.discovery import async_discover
-
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.bind(("0.0.0.0", 0))
         port = probe.getsockname()[1]
@@ -47,8 +57,6 @@ async def test_async_discover_collects_broadcasts(socket_enabled):
 
 async def test_async_discover_survives_unbindable_port(socket_enabled):
     import socket
-
-    from custom_components.tuya_lan.discovery import async_discover
 
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as blocker:
         blocker.bind(("0.0.0.0", 0))  # no SO_REUSEPORT, so our bind must fail
@@ -85,9 +93,6 @@ def test_update_known_hosts_moves_only_changed_entries(hass):
 
 
 async def test_watcher_reports_broadcasts_and_survives_unbindable_ports(socket_enabled):
-    import asyncio
-    import socket
-
     from custom_components.tuya_lan.discovery import DiscoveryWatcher
 
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
@@ -112,3 +117,106 @@ async def test_watcher_reports_broadcasts_and_survives_unbindable_ports(socket_e
         busy = DiscoveryWatcher(heard.append, ports=(blocker.getsockname()[1],))
         await busy.async_start()
         busy.stop()
+
+
+# -- protocol 3.5 announcements and the port 7000 request ------------------------------------------
+V35 = {"ip": "192.168.1.77", "gwId": "bf35device", "version": "3.5", "encrypt": True}
+
+
+def tt_announcement(info: dict, retcode=0, pad=b"") -> bytes:
+    msg = TuyaMessage(0, CT.UDP_NEW if hasattr(CT, "UDP_NEW") else 0x13, retcode, json.dumps(info).encode() + pad, 0, True, H.PREFIX_6699_VALUE, b"abcdefghijkl")
+    return pack_message(msg, hmac_key=tinytuya.udpkey)
+
+
+@pytest.mark.parametrize("retcode", [0, None])
+def test_v35_announcement_written_by_tinytuya_is_understood(retcode):
+    d = parse_broadcast(tt_announcement(V35, retcode))
+    assert (d.device_id, d.host, d.version) == ("bf35device", "192.168.1.77", "3.5")
+
+
+def test_v35_announcement_with_trailing_nul_padding_is_understood():
+    assert parse_broadcast(tt_announcement(V35, pad=b"\x00\x00")).device_id == "bf35device"
+
+
+def test_tinytuyas_own_decoder_agrees_with_ours_on_a_v35_announcement():
+    data = tt_announcement(V35)
+    assert json.loads(tinytuya.decrypt_udp(data))["gwId"] == parse_broadcast(data).device_id
+
+
+def test_a_v35_datagram_with_the_wrong_key_or_a_flipped_bit_is_ignored():
+    good = tt_announcement(V35)
+    assert parse_broadcast(good[:-8] + bytes([good[-8] ^ 1]) + good[-7:]) is None
+    other = pack_message(TuyaMessage(0, 0x13, 0, json.dumps(V35).encode(), 0, True, H.PREFIX_6699_VALUE, b"abcdefghijkl"), hmac_key=b"k" * 16)
+    assert parse_broadcast(other) is None
+
+
+def test_the_request_is_what_tinytuya_broadcasts_to_port_7000():
+    iv = b"abcdefghijkl"
+    theirs = pack_message(
+        TuyaMessage(0, tinytuya.REQ_DEVINFO, None, json.dumps({"from": "app", "ip": "192.168.1.5"}, separators=(",", ":")).encode(), 0, True, H.PREFIX_6699_VALUE, iv),
+        hmac_key=tinytuya.udpkey,
+    )
+    assert build_request("192.168.1.5", iv) == theirs
+    assert json.loads(tinytuya.decrypt_udp(build_request("192.168.1.5"))) == {"from": "app", "ip": "192.168.1.5"}
+
+
+def test_our_own_request_is_not_mistaken_for_a_device():
+    assert parse_broadcast(build_request("192.168.1.5")) is None
+
+
+def test_a_broadcast_with_a_bad_crc_is_still_accepted_like_tinytuya_does():
+    data = bytearray(datagram({"ip": "10.0.0.2", "gwId": "crcdev", "version": "3.4"}))
+    data[-8] ^= 0xFF  # corrupt the CRC, keep the suffix
+    assert parse_broadcast(bytes(data)).device_id == "crcdev"
+
+
+class _V35Device(asyncio.DatagramProtocol):
+    """Stays quiet until asked, then answers the request with its announcement, like a real v3.5 device."""
+
+    def __init__(self, info):
+        self.info, self.requests = info, 0
+
+    def connection_made(self, transport):
+        self.transport = transport
+
+    def datagram_received(self, data, addr):
+        from tinytuya.core.message_helper import unpack_message
+
+        msg = unpack_message(data, hmac_key=tinytuya.udpkey, no_retcode=None)
+        if msg.cmd == tinytuya.REQ_DEVINFO and msg.crc_good:
+            self.requests += 1
+            self.transport.sendto(tt_announcement(self.info), addr)
+
+
+async def _v35_device(info):
+    loop = asyncio.get_running_loop()
+    transport, proto = await loop.create_datagram_endpoint(lambda: _V35Device(info), local_addr=("127.0.0.1", 0))
+    return transport, proto, transport.get_extra_info("sockname")[1]
+
+
+async def test_a_quiet_v35_device_is_found_by_asking_it(socket_enabled):
+    transport, proto, port = await _v35_device(V35)
+    try:
+        found = await async_discover(timeout=0.3, ports=(), targets=[RequestTarget("127.0.0.1", "127.0.0.1", port)])
+    finally:
+        transport.close()
+    assert proto.requests >= 1
+    assert found["bf35device"] == DiscoveredDevice("bf35device", "192.168.1.77", "3.5")
+
+
+async def test_the_watcher_keeps_asking_so_a_moved_v35_device_is_followed(socket_enabled):
+    transport, proto, port = await _v35_device(V35)
+    heard = []
+    watcher = DiscoveryWatcher(heard.append, ports=(), targets=[RequestTarget("127.0.0.1", "127.0.0.1", port)], request_every=0.05)
+    await watcher.async_start()
+    await asyncio.sleep(0.3)
+    watcher.stop()
+    transport.close()
+    assert proto.requests >= 3 and {d.device_id for d in heard} == {"bf35device"}
+    await asyncio.sleep(0.1)
+    assert proto.requests < 20  # stopped: no more requests
+
+
+async def test_an_unusable_interface_does_not_break_a_scan(socket_enabled):
+    found = await async_discover(timeout=0.05, ports=(), targets=[RequestTarget("203.0.113.1", "203.0.113.255")])
+    assert found == {}
