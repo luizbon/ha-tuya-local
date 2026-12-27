@@ -46,8 +46,8 @@ NO_VERSION_HEADER = frozenset(
 
 SUPPORTED_VERSIONS = ("3.3", "3.4")
 
-# Well known, public key used by devices for their UDP discovery broadcasts.
-UDP_DISCOVERY_KEY = hashlib.md5(b"yGAzoqZwZEq6z6mi").digest()
+# Well known, public key used by devices for their UDP discovery broadcasts (same as TinyTuya's udpkey).
+UDP_DISCOVERY_KEY = hashlib.md5(b"yGAdlopoPVldABfn").digest()
 
 
 class TuyaError(Exception):

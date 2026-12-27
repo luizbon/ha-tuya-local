@@ -3,11 +3,17 @@
     "step": {
       "user": {
         "title": "Add Tuya device",
-        "menu_options": {"discover": "Discover on my network", "manual": "Enter details manually"}
+        "menu_options": {
+          "smartlife": "Import from Smart Life (scan QR code)",
+          "discover": "Discover on my network",
+          "manual": "Enter details manually"
+        }
       },
       "discover": {
         "title": "Discovered devices",
-        "data": {"device_id": "Device"}
+        "data": {
+          "device_id": "Device"
+        }
       },
       "manual": {
         "title": "Device details",
@@ -20,14 +26,50 @@
           "protocol_version": "Protocol version",
           "profile": "Device type"
         }
+      },
+      "smartlife": {
+        "title": "Smart Life account",
+        "description": "Open the Smart Life or Tuya Smart app → Me → ⚙ Settings → Account and Security → User Code, and enter it here. No Tuya developer account is needed.",
+        "data": {
+          "user_code": "User Code"
+        }
+      },
+      "smartlife_scan": {
+        "title": "Scan with Smart Life",
+        "description": "In the Smart Life / Tuya Smart app tap the scan icon (or Me → ⚙ Settings → Account and Security → Scan), scan this code, confirm the login, then select Submit here.",
+        "data": {
+          "QR": "QR code"
+        }
+      },
+      "smartlife_pick": {
+        "title": "Choose a device",
+        "description": "Only devices with a local key are listed. Add each device separately.",
+        "data": {
+          "device_id": "Device"
+        }
+      },
+      "smartlife_confirm": {
+        "title": "Device settings",
+        "description": "The device ID and local key were read from your account. Check the LAN address, protocol version and type.",
+        "data": {
+          "name": "Name",
+          "host": "Host / IP address",
+          "protocol_version": "Protocol version",
+          "profile": "Device type"
+        }
       }
     },
     "error": {
       "cannot_connect": "Could not connect to the device on port 6668.",
       "invalid_auth": "The device rejected the local key (or the protocol version is wrong).",
       "invalid_local_key": "The local key must be exactly 16 characters.",
-      "no_devices_found": "No new devices were found; enter the details manually."
+      "no_devices_found": "No new devices were found; enter the details manually.",
+      "login_error": "Login failed: {msg} (code {code}). If you have not scanned the code yet, scan it and try again."
     },
-    "abort": {"already_configured": "This device is already configured."}
+    "abort": {
+      "already_configured": "This device is already configured.",
+      "cloud_error": "Could not read your devices from the Tuya cloud. Try again later.",
+      "no_cloud_devices": "No new devices with a local key were found in this account."
+    }
   }
 }

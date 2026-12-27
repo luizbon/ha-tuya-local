@@ -11,7 +11,7 @@ A Home Assistant custom integration (HACS) that controls Tuya devices **directly
 | Path | HA → internet → Tuya → internet → device | HA → LAN → device |
 | Works offline | No | Yes |
 | Latency | Hundreds of ms to seconds | Tens of ms |
-| Needs | Tuya account link | Device ID, IP and local key |
+| Needs | Tuya account link | Device ID, IP and local key (or a Smart Life QR scan) |
 
 Under the hood (`custom_components/tuya_local/`):
 
@@ -33,19 +33,30 @@ Manual install: copy `custom_components/tuya_local` into your config's `custom_c
 
 ## Getting the device ID and local key
 
-Each device has a random 16-character local key, issued by Tuya at pairing. You need it once.
+Each device has a random 16-character local key, issued by Tuya at pairing (re-pairing generates a new one).
+
+**Easiest: scan a QR code with Smart Life (no Tuya developer account).** In *Add integration → Tuya Local* choose **Import from Smart Life**, enter your **User Code** (Smart Life / Tuya Smart app → *Me* → ⚙ → *Account and Security* → *User Code*), scan the QR code Home Assistant shows with the app's scanner, then select **Submit**. The integration lists your devices and fills in the device ID, local key and a suggested device type. It is the same login Home Assistant's built-in Tuya integration uses.
+
+- The login token is used once to read the device list and is then expired. It is never saved or logged. Only the device ID, local key, host, protocol version and device type are stored in the config entry.
+- The LAN address comes from UDP discovery on your network, not from the cloud. If the device is not seen, type its IP address.
+- Sub-devices (Zigbee / Bluetooth children) have no LAN endpoint and are not listed.
+- Heads up: this uses the Tuya client ID that Home Assistant's own Tuya integration is registered with (`HA_...`; Tuya has no separate client ID for third parties on this login). It is not ours, so Tuya could in principle change or block it. If that happens the manual route below still works.
+
+**Manual alternative:**
 
 1. Pair the device with the Tuya Smart / Smart Life app.
 2. Create a free cloud project at [iot.tuya.com](https://iot.tuya.com) and link your app account (*Devices → Link App Account*).
 3. Open the project's device list: it shows each **Device ID**. The local key is under *API Explorer → Device Management → Query Device Details* (`local_key`), or run `python -m tinytuya wizard`.
-4. Re-pairing a device generates a new local key.
 
-No Apify account or other third party service is needed.
+## Naming conflict with `make-all/tuya-local`
+
+This repository uses the Home Assistant domain `tuya_local` and the folder `custom_components/tuya_local`, exactly like the popular [make-all/tuya-local](https://github.com/make-all/tuya-local). Both cannot be installed in the same Home Assistant. Pick one.
 
 ## Configuration
 
 Add the integration and choose:
 
+- **Import from Smart Life**: the QR flow above, then a short confirmation step (name, host, protocol version, device type).
 - **Discover on my network**: listens for the device's UDP broadcasts for a few seconds, then asks for the key. It fills in IP, device ID and protocol version.
 - **Enter details manually**: host / IP, device ID, local key, protocol version (`3.3` or `3.4`) and device type.
 

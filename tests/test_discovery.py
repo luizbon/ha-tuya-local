@@ -54,3 +54,9 @@ async def test_async_discover_survives_unbindable_port(socket_enabled):
         blocker.bind(("0.0.0.0", 0))  # no SO_REUSEPORT, so our bind must fail
         port = blocker.getsockname()[1]
         assert await async_discover(timeout=0.01, ports=(port,)) == {}
+
+
+def test_udp_key_matches_tinytuya():
+    # TinyTuya: udpkey = md5(b"yGAdlopoPVldABfn"). A wrong constant makes every
+    # real (encrypted) broadcast unreadable, which the round-trip tests above cannot catch.
+    assert p.UDP_DISCOVERY_KEY.hex() == "6c1ec8e2bb9bb59ab50b0daf649b410a"
