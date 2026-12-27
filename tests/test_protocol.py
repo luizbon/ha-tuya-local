@@ -106,4 +106,4 @@ def test_codec_rejects_bad_key_and_version():
     with pytest.raises(ValueError):
         p.Codec("short")
     with pytest.raises(ValueError):
-        p.Codec(KEY, "3.5")
+        p.Codec(KEY, "3.2")

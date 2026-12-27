@@ -10,7 +10,7 @@ from .fake_device import FakeDevice
 KEY = "0123456789abcdef"
 
 
-@pytest.fixture(params=["3.3", "3.4"])
+@pytest.fixture(params=["3.3", "3.4", "3.5"])
 async def device(request):
     d = FakeDevice(KEY, request.param, {"1": False, "2": 100})
     await d.start()
@@ -85,14 +85,15 @@ async def test_timeout_raises_connection_error(device):
     await c.close()
 
 
-async def test_connection_refused():
+async def test_connection_refused_says_unreachable_so_other_versions_are_not_tried():
     c = TuyaLocalClient("127.0.0.1", "dev", KEY, port=1, timeout=1)
-    with pytest.raises(p.TuyaConnectionError):
+    with pytest.raises(p.TuyaUnreachable):
         await c.connect()
 
 
-async def test_wrong_key_v34_is_auth_error():
-    d = FakeDevice(KEY, "3.4")
+@pytest.mark.parametrize("version", ["3.4", "3.5"])
+async def test_wrong_key_with_session_key_protocols_is_auth_error(version):
+    d = FakeDevice(KEY, version)
     await d.start()
     try:
         c = make_client(d, key="fedcba9876543210")
@@ -106,6 +107,7 @@ async def test_command_payload_shapes():
     for version, check in (
         ("3.3", lambda cmd, d: cmd == p.CONTROL and d["dps"] == {"1": True} and d["devId"] == "dev"),
         ("3.4", lambda cmd, d: cmd == p.CONTROL_NEW and d["data"]["dps"] == {"1": True} and d["protocol"] == 5),
+        ("3.5", lambda cmd, d: cmd == p.CONTROL_NEW and d["data"]["dps"] == {"1": True} and d["protocol"] == 5),
     ):
         d = FakeDevice(KEY, version)
         await d.start()
@@ -189,3 +191,32 @@ async def test_pending_requests_fail_when_connection_drops(device):
     device.drop_connections()
     with pytest.raises(p.TuyaConnectionError):
         await task
+
+
+async def test_v35_device_status_query_is_an_empty_object_like_tinytuyas():
+    d = FakeDevice(KEY, "3.5", {"1": True})
+    await d.start()
+    try:
+        c = make_client(d)
+        await c.connect()
+        await c.status()
+        assert d.received[-1] == (p.DP_QUERY_NEW, {})
+        await c.close()
+    finally:
+        await d.stop()
+
+
+async def test_v35_reconnect_negotiates_a_fresh_session_key():
+    d = FakeDevice(KEY, "3.5", {"1": False})
+    await d.start()
+    try:
+        c = make_client(d)
+        await c.connect()
+        first = c._codec.session_key
+        await c.close()
+        await c.connect()
+        assert c._codec.session_key not in (None, first)
+        assert await c.status() == {"1": False}
+        await c.close()
+    finally:
+        await d.stop()

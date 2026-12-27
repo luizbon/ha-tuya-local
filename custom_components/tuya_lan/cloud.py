@@ -20,7 +20,7 @@ import requests
 from tuya_sharing import LoginControl, Manager, SharingTokenListener
 
 from .const import TUYA_CLIENT_ID, TUYA_SCHEMA
-from .detect import Detection, Unsupported, classify
+from .detect import Detection, PointInfo, Unsupported, classify
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,15 +58,26 @@ class _NoopTokenListener(SharingTokenListener):
         """Refreshed tokens are deliberately discarded: nothing is persisted."""
 
 
+def _points(d: Any) -> dict[str, PointInfo]:
+    """Each datapoint code's type and range, and whether it is writable (listed among the device's functions)."""
+    status = getattr(d, "status_range", {}) or {}
+    function = getattr(d, "function", {}) or {}
+    points = {}
+    for code in {*status, *function}:
+        source = function.get(code) or status[code]
+        points[code] = PointInfo(str(source.type), str(source.values or ""), code in function)
+    return points
+
+
 def _describe(d: Any) -> CloudDevice:
     """Map an SDK device to ours, deciding support from its cloud metadata."""
-    codes = set(d.status) | set(getattr(d, "status_range", {}) or {})
+    codes = set(d.status) | set(getattr(d, "status_range", {}) or {}) | set(getattr(d, "function", {}) or {})
     if d.sub:
         result: Detection | Unsupported = Unsupported("sub")
     elif not d.local_key:
         result = Unsupported("no_key")
     else:
-        result = classify(d.category, codes, getattr(d, "local_strategy", {}) or {})
+        result = classify(d.category, codes, getattr(d, "local_strategy", {}) or {}, _points(d))
     return CloudDevice(d.id, d.name, d.local_key or "", d.category, d.product_name, result)
 
 

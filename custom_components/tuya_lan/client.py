@@ -24,6 +24,14 @@ _RESPONSE_FOR = {
 }
 
 
+async def read_raw_frame(reader: asyncio.StreamReader) -> tuple[bytes, bytes]:
+    """Read one frame (v3.3/3.4 or v3.5) from a stream as (header, everything after it)."""
+    first = await reader.readexactly(4)
+    header = first + await reader.readexactly(p.header_len(first) - 4)
+    _, _, length = p.parse_header(header)
+    return header, await reader.readexactly(length)
+
+
 def _negotiation_error(err: BaseException) -> BaseException:
     """Translate a failure during the v3.4 handshake into a TuyaError (others pass through)."""
     if isinstance(err, TimeoutError):
@@ -82,9 +90,9 @@ class TuyaLocalClient:
                 asyncio.open_connection(self.host, self.port), self.timeout
             )
         except (OSError, TimeoutError) as err:
-            raise p.TuyaConnectionError(f"cannot connect to {self.host}:{self.port}: {err}") from err
+            raise p.TuyaUnreachable(f"cannot connect to {self.host}:{self.port}: {err}") from err
         try:
-            if self.version == "3.4":
+            if self.version in p.SESSION_KEY_VERSIONS:
                 await asyncio.wait_for(self._negotiate_session_key(), self.timeout)
         except BaseException as err:
             await self._teardown(notify=False)
@@ -129,11 +137,9 @@ class TuyaLocalClient:
 
     async def _read_frame(self) -> tuple[p.Frame, bytes]:
         assert self._reader is not None
-        header = await self._reader.readexactly(p.HEADER_LEN)
-        _, _, length = p.parse_header(header)
-        rest = await self._reader.readexactly(length)
+        header, rest = await read_raw_frame(self._reader)
         frame = self._codec.parse(header, rest)
-        return frame, self._codec.decode(frame.payload)
+        return frame, self._codec.decode(frame.payload, frame.cmd)
 
     def _write(self, cmd: int, data: bytes = b"") -> None:
         assert self._writer is not None
@@ -225,13 +231,16 @@ class TuyaLocalClient:
 
     async def status(self) -> dict[str, Any]:
         """Query all datapoints."""
+        if self.version == "3.5":
+            # What TinyTuya sends for v3.5: an empty object.
+            return p.extract_dps(await self._request(p.DP_QUERY_NEW, b"{}"))
         cmd = p.DP_QUERY_NEW if self.version == "3.4" else p.DP_QUERY
         return p.extract_dps(await self._request(cmd, self._query_payload()))
 
     async def set_dps(self, dps: dict[str, Any]) -> None:
         """Write one or more datapoints, keys are DP ids."""
         t = int(time.time())
-        if self.version == "3.4":
+        if self.version in p.SESSION_KEY_VERSIONS:
             body: dict[str, Any] = {"protocol": 5, "t": t, "data": {"dps": dps}}
             cmd = p.CONTROL_NEW
         else:

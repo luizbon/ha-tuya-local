@@ -30,8 +30,8 @@ from .const import (
     DOMAIN,
 )
 from .importer import ImportItem, Status, entry_payload, plan_import
-from .discovery import DiscoveredDevice, async_discover, async_update_known_hosts
-from .profiles import DEFAULT_PROFILE, PROFILES
+from .discovery import DiscoveredDevice, async_discover, async_request_targets, async_update_known_hosts
+from .profiles import DEFAULT_PROFILE, MANUAL_PROFILES, PROFILES
 
 # Where the account's device list (with local keys, but never tokens) is kept after one QR scan.
 # Lives only in memory (``hass.data``): gone on restart or when the user chooses to forget it.
@@ -52,6 +52,33 @@ async def validate_connection(host: str, device_id: str, local_key: str, version
         await client.status()
     finally:
         await client.close()
+
+
+AUTO = "auto"
+VERSION_CHOICES = (AUTO, *p.SUPPORTED_VERSIONS)  # "auto" asks the device: newest protocol first
+
+
+async def check_connection(host: str, device_id: str, local_key: str, version: str) -> str:
+    """Connect once and return the protocol version that worked (``version`` itself unless it is "auto").
+
+    Raises TuyaConnectionError / TuyaAuthError / TuyaProtocolError. An unreachable host stops at once: no
+    other version would help.
+    """
+    if version != AUTO:
+        await validate_connection(host, device_id, local_key, version)
+        return version
+    failures: list[p.TuyaError] = []
+    for candidate in reversed(p.SUPPORTED_VERSIONS):
+        try:
+            await validate_connection(host, device_id, local_key, candidate)
+        except p.TuyaUnreachable:
+            raise
+        except p.TuyaError as err:
+            failures.append(err)
+        else:
+            return candidate
+    # A device that answers none of the versions rejects the key more often than it is an unknown protocol.
+    raise next((e for e in failures if isinstance(e, p.TuyaAuthError)), failures[-1])
 
 
 class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -149,7 +176,7 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_scan_lan(self) -> None:
         """Listen for broadcasts and merge them with the account's devices by device ID."""
         # LAN addresses come from UDP broadcasts, not from the cloud (which only knows the public IP).
-        self._discovered = await async_discover()
+        self._discovered = await async_discover(targets=await async_request_targets(self.hass))
         async_update_known_hosts(self.hass, self._discovered.values())  # added devices that moved
         configured = {e.unique_id for e in self._async_current_entries()}
         self._items = {i.device_id: i for i in plan_import(self._cached() or [], self._discovered, configured)}
@@ -222,7 +249,7 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
         schema = vol.Schema(
             {
                 vol.Required(CONF_HOST): str,
-                vol.Required(CONF_PROTOCOL_VERSION, default=DEFAULT_VERSION): vol.In(p.SUPPORTED_VERSIONS),
+                vol.Required(CONF_PROTOCOL_VERSION, default=AUTO): vol.In(VERSION_CHOICES),
             }
         )
         return self.async_show_form(
@@ -261,12 +288,13 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(data[CONF_DEVICE_ID])
         self._abort_if_unique_id_configured()
         try:
-            await validate_connection(data[CONF_HOST], data[CONF_DEVICE_ID], data[CONF_LOCAL_KEY], data[CONF_PROTOCOL_VERSION])
+            version = await check_connection(data[CONF_HOST], data[CONF_DEVICE_ID], data[CONF_LOCAL_KEY], data[CONF_PROTOCOL_VERSION])
         except p.TuyaAuthError:
             return self.async_abort(reason="invalid_auth")
         except p.TuyaError:
             return self.async_abort(reason="cannot_connect")
-        return self.async_create_entry(title=data[CONF_NAME], data={k: v for k, v in data.items() if k != CONF_NAME})
+        saved = {**data, CONF_PROTOCOL_VERSION: version}
+        return self.async_create_entry(title=data[CONF_NAME], data={k: v for k, v in saved.items() if k != CONF_NAME})
 
     async def async_step_smartlife_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """One device chosen: confirm host / version / profile. The local key is never shown."""
@@ -289,7 +317,9 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
             if d[CONF_PROFILE] != dev.result.profile:
                 payload.pop(CONF_DATAPOINTS, None)  # detected datapoints belong to the detected profile
             try:
-                await validate_connection(payload[CONF_HOST], dev.device_id, dev.local_key, payload[CONF_PROTOCOL_VERSION])
+                payload[CONF_PROTOCOL_VERSION] = await check_connection(
+                    payload[CONF_HOST], dev.device_id, dev.local_key, payload[CONF_PROTOCOL_VERSION]
+                )
             except p.TuyaAuthError:
                 errors["base"] = "invalid_auth"
             except p.TuyaError:
@@ -300,7 +330,7 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
             {
                 vol.Required(CONF_NAME, default=d[CONF_NAME]): str,
                 vol.Required(CONF_HOST, default=d[CONF_HOST]): str,
-                vol.Required(CONF_PROTOCOL_VERSION, default=d[CONF_PROTOCOL_VERSION]): vol.In(p.SUPPORTED_VERSIONS),
+                vol.Required(CONF_PROTOCOL_VERSION, default=d[CONF_PROTOCOL_VERSION]): vol.In(VERSION_CHOICES),
                 vol.Required(CONF_PROFILE, default=d[CONF_PROFILE]): vol.In({k: v.name for k, v in PROFILES.items()}),
             }
         )
@@ -312,7 +342,7 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
             self._prefill = {CONF_HOST: dev.host, CONF_DEVICE_ID: dev.device_id, CONF_PROTOCOL_VERSION: dev.version}
             return await self.async_step_manual()
         if not self._discovered:
-            self._discovered = await async_discover()
+            self._discovered = await async_discover(targets=await async_request_targets(self.hass))
         configured = {e.unique_id for e in self._async_current_entries()}
         choices = {d.device_id: f"{d.device_id} ({d.host})" for d in self._discovered.values() if d.device_id not in configured}
         if not choices:
@@ -329,7 +359,7 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(user_input[CONF_DEVICE_ID])
                 self._abort_if_unique_id_configured()
                 try:
-                    await validate_connection(
+                    version = await check_connection(
                         user_input[CONF_HOST], user_input[CONF_DEVICE_ID], user_input[CONF_LOCAL_KEY], user_input[CONF_PROTOCOL_VERSION]
                     )
                 except p.TuyaAuthError:
@@ -337,7 +367,8 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
                 except p.TuyaError:
                     errors["base"] = "cannot_connect"
                 else:
-                    return self.async_create_entry(title=user_input[CONF_NAME], data={k: v for k, v in user_input.items() if k != CONF_NAME})
+                    saved = {**user_input, CONF_PROTOCOL_VERSION: version}
+                    return self.async_create_entry(title=user_input[CONF_NAME], data={k: v for k, v in saved.items() if k != CONF_NAME})
             self._prefill = {k: v for k, v in user_input.items() if isinstance(v, str)}
         d = self._prefill
         schema = vol.Schema(
@@ -346,8 +377,8 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
                 vol.Required(CONF_HOST, default=d.get(CONF_HOST, "")): str,
                 vol.Required(CONF_DEVICE_ID, default=d.get(CONF_DEVICE_ID, "")): str,
                 vol.Required(CONF_LOCAL_KEY, default=d.get(CONF_LOCAL_KEY, "")): str,
-                vol.Required(CONF_PROTOCOL_VERSION, default=d.get(CONF_PROTOCOL_VERSION, DEFAULT_VERSION)): vol.In(p.SUPPORTED_VERSIONS),
-                vol.Required(CONF_PROFILE, default=d.get(CONF_PROFILE, DEFAULT_PROFILE)): vol.In({k: v.name for k, v in PROFILES.items()}),
+                vol.Required(CONF_PROTOCOL_VERSION, default=d.get(CONF_PROTOCOL_VERSION, AUTO)): vol.In(VERSION_CHOICES),
+                vol.Required(CONF_PROFILE, default=d.get(CONF_PROFILE, DEFAULT_PROFILE)): vol.In({k: v.name for k, v in MANUAL_PROFILES.items()}),
             }
         )
         return self.async_show_form(step_id="manual", data_schema=schema, errors=errors)

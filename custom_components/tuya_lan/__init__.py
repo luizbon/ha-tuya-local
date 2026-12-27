@@ -5,12 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 
 from .const import DOMAIN
 from .coordinator import TuyaLocalCoordinator
-from .discovery import DiscoveredDevice, DiscoveryWatcher, async_update_known_hosts
+from .discovery import DiscoveredDevice, DiscoveryWatcher, async_request_targets, async_update_known_hosts
 from .profiles import resolve_profile
 
 type TuyaLocalConfigEntry = ConfigEntry[TuyaLocalCoordinator]
@@ -23,7 +22,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TuyaLocalConfigEntry) ->
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     profile = resolve_profile(entry.data)
-    await hass.config_entries.async_forward_entry_setups(entry, [Platform(profile.platform)])
+    await hass.config_entries.async_forward_entry_setups(entry, profile.platforms)
     return True
 
 
@@ -36,7 +35,7 @@ async def _async_watch(hass: HomeAssistant, entry: ConfigEntry) -> None:
         def on_device(dev: DiscoveredDevice) -> None:
             async_update_known_hosts(hass, [dev])
 
-        state = hass.data[DOMAIN] = _Watch(DiscoveryWatcher(on_device), set())
+        state = hass.data[DOMAIN] = _Watch(DiscoveryWatcher(on_device, targets=await async_request_targets(hass)), set())
         await state.watcher.async_start()
     state.entries.add(entry.entry_id)
 
@@ -49,7 +48,7 @@ class _Watch:
 
 async def async_unload_entry(hass: HomeAssistant, entry: TuyaLocalConfigEntry) -> bool:
     profile = resolve_profile(entry.data)
-    unloaded = await hass.config_entries.async_unload_platforms(entry, [Platform(profile.platform)])
+    unloaded = await hass.config_entries.async_unload_platforms(entry, profile.platforms)
     if unloaded:
         await entry.runtime_data.async_shutdown()
         if (state := hass.data.get(DOMAIN)) is not None:
