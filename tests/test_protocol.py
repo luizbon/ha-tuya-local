@@ -3,7 +3,7 @@ import struct
 
 import pytest
 
-from custom_components.tuya_local import protocol as p
+from custom_components.tuya_lan import protocol as p
 
 KEY = "0123456789abcdef"
 

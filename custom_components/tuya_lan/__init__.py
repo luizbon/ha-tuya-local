@@ -1,4 +1,4 @@
-"""Tuya Local: control Tuya devices over the LAN, no cloud."""
+"""Tuya LAN: control Tuya devices over the LAN, no cloud."""
 
 from __future__ import annotations
 

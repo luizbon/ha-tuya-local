@@ -2,8 +2,8 @@ import asyncio
 
 import pytest
 
-from custom_components.tuya_local import protocol as p
-from custom_components.tuya_local.client import TuyaLocalClient
+from custom_components.tuya_lan import protocol as p
+from custom_components.tuya_lan.client import TuyaLocalClient
 
 from .fake_device import FakeDevice
 
@@ -162,7 +162,7 @@ async def test_dispatch_resolves_pending_and_reports_device_errors():
     ],
 )
 def test_negotiation_error_mapping(err, kind):
-    from custom_components.tuya_local.client import _negotiation_error
+    from custom_components.tuya_lan.client import _negotiation_error
 
     assert type(_negotiation_error(err)) is kind
     other = ValueError("x")

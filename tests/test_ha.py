@@ -9,9 +9,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.tuya_local import protocol as p
-from custom_components.tuya_local.const import DOMAIN
-from custom_components.tuya_local.discovery import DiscoveredDevice
+from custom_components.tuya_lan import protocol as p
+from custom_components.tuya_lan.const import DOMAIN
+from custom_components.tuya_lan.discovery import DiscoveredDevice
 
 from .fake_device import FakeDevice
 
@@ -57,9 +57,9 @@ def form_input(**over):
 async def test_manual_flow_creates_entry(hass: HomeAssistant, device):
     r = await _to_manual(hass)
     assert r["type"] is FlowResultType.FORM
-    with patch("custom_components.tuya_local.config_flow.DEFAULT_PORT", device.port), \
-         patch("custom_components.tuya_local.config_flow.validate_connection.__defaults__", (device.port,)), \
-         patch("custom_components.tuya_local.async_setup_entry", return_value=True):
+    with patch("custom_components.tuya_lan.config_flow.DEFAULT_PORT", device.port), \
+         patch("custom_components.tuya_lan.config_flow.validate_connection.__defaults__", (device.port,)), \
+         patch("custom_components.tuya_lan.async_setup_entry", return_value=True):
         r = await hass.config_entries.flow.async_configure(r["flow_id"], form_input())
     assert r["type"] is FlowResultType.CREATE_ENTRY
     assert r["title"] == "Lamp"
@@ -73,11 +73,11 @@ async def test_manual_flow_creates_entry(hass: HomeAssistant, device):
 )
 async def test_manual_flow_errors_then_recovers(hass, exc, error):
     r = await _to_manual(hass)
-    with patch("custom_components.tuya_local.config_flow.validate_connection", side_effect=exc):
+    with patch("custom_components.tuya_lan.config_flow.validate_connection", side_effect=exc):
         r = await hass.config_entries.flow.async_configure(r["flow_id"], form_input())
     assert r["type"] is FlowResultType.FORM and r["errors"] == {"base": error}
-    with patch("custom_components.tuya_local.config_flow.validate_connection"), \
-         patch("custom_components.tuya_local.async_setup_entry", return_value=True):
+    with patch("custom_components.tuya_lan.config_flow.validate_connection"), \
+         patch("custom_components.tuya_lan.async_setup_entry", return_value=True):
         r = await hass.config_entries.flow.async_configure(r["flow_id"], form_input())
     assert r["type"] is FlowResultType.CREATE_ENTRY
 
@@ -98,7 +98,7 @@ async def test_duplicate_device_aborts(hass):
 async def test_discover_prefills_manual_step(hass):
     found = {"dev9": DiscoveredDevice("dev9", "10.0.0.9", "3.4")}
     r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
-    with patch("custom_components.tuya_local.config_flow.async_discover", return_value=found):
+    with patch("custom_components.tuya_lan.config_flow.async_discover", return_value=found):
         r = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "discover"})
         assert r["step_id"] == "discover"
         r = await hass.config_entries.flow.async_configure(r["flow_id"], {"device_id": "dev9"})
@@ -109,7 +109,7 @@ async def test_discover_prefills_manual_step(hass):
 
 async def test_discover_nothing_falls_back_to_manual(hass):
     r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
-    with patch("custom_components.tuya_local.config_flow.async_discover", return_value={}):
+    with patch("custom_components.tuya_lan.config_flow.async_discover", return_value={}):
         r = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "discover"})
     assert r["step_id"] == "manual" and r["errors"] == {"base": "no_devices_found"}
 
