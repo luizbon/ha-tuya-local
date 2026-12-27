@@ -7,7 +7,7 @@ import json
 import os
 import struct
 
-from custom_components.tuya_local import protocol as p
+from custom_components.tuya_lan import protocol as p
 
 
 class FakeDevice:

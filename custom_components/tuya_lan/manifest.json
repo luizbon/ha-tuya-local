@@ -1,6 +1,6 @@
 {
-  "domain": "tuya_local",
-  "name": "Tuya Local",
+  "domain": "tuya_lan",
+  "name": "Tuya LAN",
   "codeowners": ["@luizbon"],
   "config_flow": true,
   "documentation": "https://github.com/luizbon/ha-tuya-local",

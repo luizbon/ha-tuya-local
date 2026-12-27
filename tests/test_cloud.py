@@ -10,10 +10,10 @@ from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.tuya_local import cloud
-from custom_components.tuya_local import protocol as p
-from custom_components.tuya_local.const import DOMAIN, TUYA_CLIENT_ID, TUYA_SCHEMA
-from custom_components.tuya_local.discovery import DiscoveredDevice
+from custom_components.tuya_lan import cloud
+from custom_components.tuya_lan import protocol as p
+from custom_components.tuya_lan.const import DOMAIN, TUYA_CLIENT_ID, TUYA_SCHEMA
+from custom_components.tuya_lan.discovery import DiscoveredDevice
 
 SECRET_TOKEN = "SECRET-ACCESS-TOKEN"
 SECRET_REFRESH = "SECRET-REFRESH-TOKEN"
@@ -91,7 +91,7 @@ def test_fetch_devices_maps_filters_and_expires_token():
         "d3": sdk_device(id="d3", sub=True),  # zigbee/BLE child: no direct LAN endpoint
         "d4": sdk_device(id="d4", category="cz", status={"switch_1": True}),
     }
-    with patch("custom_components.tuya_local.cloud.Manager") as manager_cls:
+    with patch("custom_components.tuya_lan.cloud.Manager") as manager_cls:
         manager = manager_cls.return_value
         manager.device_map = devices
         result = cloud.fetch_devices(LOGIN)
@@ -102,7 +102,7 @@ def test_fetch_devices_maps_filters_and_expires_token():
 
 
 def test_fetch_devices_expires_token_even_when_listing_fails():
-    with patch("custom_components.tuya_local.cloud.Manager") as manager_cls:
+    with patch("custom_components.tuya_lan.cloud.Manager") as manager_cls:
         manager = manager_cls.return_value
         manager.update_device_cache.side_effect = requests.ConnectionError("boom")
         with pytest.raises(requests.ConnectionError):
@@ -111,7 +111,7 @@ def test_fetch_devices_expires_token_even_when_listing_fails():
 
 
 def test_fetch_devices_survives_failing_unload():
-    with patch("custom_components.tuya_local.cloud.Manager") as manager_cls:
+    with patch("custom_components.tuya_lan.cloud.Manager") as manager_cls:
         manager = manager_cls.return_value
         manager.device_map = {}
         manager.user_repository.unload.side_effect = RuntimeError("x")
@@ -120,7 +120,7 @@ def test_fetch_devices_survives_failing_unload():
 
 # -- config flow ---------------------------------------------------------
 
-CF = "custom_components.tuya_local.config_flow"
+CF = "custom_components.tuya_lan.config_flow"
 
 
 async def start(hass):
@@ -158,7 +158,7 @@ async def test_qr_flow_creates_entry_without_tokens(hass, caplog):
     defaults = {str(k): k.default() for k in r["data_schema"].schema}
     assert defaults == {"name": "Plug", "host": "192.168.1.50", "protocol_version": "3.4", "profile": "switch"}
     assert "local_key" not in defaults  # the key is never sent to the browser
-    with patch(f"{CF}.validate_connection") as validate, patch("custom_components.tuya_local.async_setup_entry", return_value=True):
+    with patch(f"{CF}.validate_connection") as validate, patch("custom_components.tuya_lan.async_setup_entry", return_value=True):
         r = await hass.config_entries.flow.async_configure(
             r["flow_id"], {"name": "Plug", "host": "192.168.1.50", "protocol_version": "3.4", "profile": "switch"}
         )

@@ -7,7 +7,7 @@ Run from the repo root:  python -m pilot.dry_run
 import asyncio
 import sys
 
-from custom_components.tuya_local.client import TuyaLocalClient
+from custom_components.tuya_lan.client import TuyaLocalClient
 from tests.fake_device import FakeDevice
 
 KEY = "0123456789abcdef"

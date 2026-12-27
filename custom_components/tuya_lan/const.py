@@ -1,6 +1,6 @@
-"""Constants for Tuya Local."""
+"""Constants for Tuya LAN."""
 
-DOMAIN = "tuya_local"
+DOMAIN = "tuya_lan"
 
 CONF_DEVICE_ID = "device_id"
 CONF_LOCAL_KEY = "local_key"

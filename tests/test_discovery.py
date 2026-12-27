@@ -1,7 +1,7 @@
 import json
 
-from custom_components.tuya_local import protocol as p
-from custom_components.tuya_local.discovery import parse_broadcast
+from custom_components.tuya_lan import protocol as p
+from custom_components.tuya_lan.discovery import parse_broadcast
 
 
 def datagram(info: dict, encrypt=True) -> bytes:
@@ -26,7 +26,7 @@ async def test_async_discover_collects_broadcasts(socket_enabled):
     import asyncio
     import socket
 
-    from custom_components.tuya_local.discovery import async_discover
+    from custom_components.tuya_lan.discovery import async_discover
 
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.bind(("0.0.0.0", 0))
@@ -48,7 +48,7 @@ async def test_async_discover_collects_broadcasts(socket_enabled):
 async def test_async_discover_survives_unbindable_port(socket_enabled):
     import socket
 
-    from custom_components.tuya_local.discovery import async_discover
+    from custom_components.tuya_lan.discovery import async_discover
 
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as blocker:
         blocker.bind(("0.0.0.0", 0))  # no SO_REUSEPORT, so our bind must fail
