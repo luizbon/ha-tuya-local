@@ -86,7 +86,7 @@ async def test_old_format_light_uses_rgb8_and_the_old_datapoints(hass, device):
     await call(hass, hs_color=[0, 100], brightness=255)
     value = device.dps["5"]
     assert len(value) == 14 and value[:6] == "ff0000" and value.endswith("ffff") and device.dps["2"] == "colour"
-    await call(hass, color_temp_kelvin=2700)
+    await call(hass, color_temp_kelvin=2000)
     assert device.dps["2"] == "white" and device.dps["4"] == 0  # old layout: 0..255, warmest is 0
 
 

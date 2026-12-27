@@ -83,5 +83,23 @@
       "no_cloud_devices": "No device can be added right now:\n{skipped}",
       "bulk_result": "{summary}"
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Light colour temperature range",
+        "description": "The coldest and warmest colour temperature this light reaches, in Kelvin. The Tuya cloud does not report it, so the default (2000-6500 K) is the one Home Assistant's own Tuya integration uses; change it only if this light differs. Saving reloads the device.",
+        "data": {
+          "min_kelvin": "Warmest (K)",
+          "max_kelvin": "Coolest (K)"
+        }
+      }
+    },
+    "error": {
+      "kelvin_order": "Warmest must be lower than coolest."
+    },
+    "abort": {
+      "no_options": "This device has no options."
+    }
   }
 }

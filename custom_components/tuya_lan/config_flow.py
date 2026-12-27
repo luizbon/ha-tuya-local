@@ -6,7 +6,8 @@ import asyncio
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.config_entries import SOURCE_IMPORT, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.core import callback
 from homeassistant.const import CONF_HOST, CONF_NAME
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import selector
@@ -23,6 +24,8 @@ from .const import (
     CONF_DEVICE_ID,
     CONF_LOCAL_KEY,
     CONF_PROFILE,
+    CONF_MAX_KELVIN,
+    CONF_MIN_KELVIN,
     CONF_PROTOCOL_VERSION,
     CONF_USER_CODE,
     DEFAULT_PORT,
@@ -31,7 +34,7 @@ from .const import (
 )
 from .importer import ImportItem, Status, entry_payload, plan_import
 from .discovery import DiscoveredDevice, async_discover, async_request_targets, async_update_known_hosts
-from .profiles import DEFAULT_PROFILE, MANUAL_PROFILES, PROFILES
+from .profiles import DEFAULT_PROFILE, MANUAL_PROFILES, PROFILES, resolve_profile
 
 # Where the account's device list (with local keys, but never tokens) is kept after one QR scan.
 # Lives only in memory (``hass.data``): gone on restart or when the user chooses to forget it.
@@ -81,8 +84,39 @@ async def check_connection(host: str, device_id: str, local_key: str, version: s
     raise next((e for e in failures if isinstance(e, p.TuyaAuthError)), failures[-1])
 
 
+KELVIN_LIMITS = (1000, 10000)
+
+
+class TuyaLocalOptionsFlow(OptionsFlow):
+    """Per-device settings. Today: the Kelvin range of a light, which the Tuya cloud does not report."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        light = resolve_profile(self.config_entry.data, self.config_entry.options).light
+        if light is None:
+            return self.async_abort(reason="no_options")
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input[CONF_MIN_KELVIN] < user_input[CONF_MAX_KELVIN]:
+                return self.async_create_entry(data=user_input)
+            errors["base"] = "kelvin_order"
+        current = user_input or {CONF_MIN_KELVIN: light.min_kelvin, CONF_MAX_KELVIN: light.max_kelvin}
+        kelvin = vol.All(vol.Coerce(int), vol.Range(*KELVIN_LIMITS))
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_MIN_KELVIN, default=current[CONF_MIN_KELVIN]): kelvin,
+                vol.Required(CONF_MAX_KELVIN, default=current[CONF_MAX_KELVIN]): kelvin,
+            }
+        )
+        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
+
+
 class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> TuyaLocalOptionsFlow:
+        return TuyaLocalOptionsFlow()
 
     def __init__(self) -> None:
         self._discovered: dict[str, DiscoveredDevice] = {}

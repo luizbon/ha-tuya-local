@@ -2,7 +2,7 @@
 
 A Home Assistant custom integration (HACS) that controls Tuya devices **directly over your LAN**. Home Assistant talks to the device on TCP port 6668. Nothing is sent to the Tuya cloud while it runs.
 
-> Status: early (0.2.0). Switches, lights (on/off, brightness, color temperature, RGB colour) and EV charger datapoints, over protocol 3.3, 3.4 and 3.5. Tested against simulated devices and cross-checked against `tinytuya` (frames, session keys, discovery, colour encodings); not yet validated on real hardware.
+> Status: early (0.2.1). Switches, lights (on/off, brightness, color temperature, RGB colour) and EV charger datapoints, over protocol 3.3, 3.4 and 3.5. Tested against simulated devices and cross-checked against `tinytuya` (frames, session keys, discovery, colour encodings); not yet validated on real hardware.
 
 ## How it works
 
@@ -84,6 +84,8 @@ The flow connects and queries the device before saving, so a wrong IP, key or ve
 | `light_cct` | light | 20 = on/off, 22 = brightness (10-1000), 23 = color temp (0 warm - 1000 cool, 2700-6500 K) |
 | `light_rgb` | light | as `light_cct`, plus 21 = mode (`white` / `colour`) and 24 = colour (hue + saturation) |
 | `generic` | switch, sensor, binary sensor, number, select | one entity per datapoint the cloud lists (EV chargers); only from a Smart Life import |
+
+**Colour temperature range.** The Tuya cloud reports a light's raw colour temperature range (0-1000) but never its Kelvin range, so, like Home Assistant's own Tuya integration, this one assumes **2000-6500 K** and maps the raw value linearly in *mireds* (1,000,000 / K), with raw 0 the warmest. Both integrations therefore give the same Kelvin for the same raw value (checked in the tests against Home Assistant's Tuya conversion). Lights added with 0.2.0 or earlier moved from 2700-6500 K to 2000-6500 K by updating: nothing to re-add or set. If a particular light differs, set its range under **Configure** on its entry (*Settings → Devices & services → Tuya LAN → Configure*); saving reloads that device. Options win over the defaults.
 
 **Colour.** Tuya lights use one of two layouts, and both work: the newer one (DPs 20-24, colour as `hhhhssssvvvv`, values 10-1000) and the older one (DPs 1-5, colour as `rrggbbhhhhssvv`, values 25-255). The cloud import records the colour and mode datapoints. **Lights you already added need no re-import:** at start-up the integration looks at what the device reports (a colour string on the layout's colour datapoint and a mode name on its mode datapoint) and turns colour on. Colour mode appears next to color temperature, so Adaptive Lighting and the colour picker work. In colour mode, brightness is the colour's value; asking for a colour temperature switches the light back to white mode.
 
