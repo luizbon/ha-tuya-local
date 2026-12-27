@@ -20,3 +20,24 @@ def allow_localhost_sockets(socket_enabled):
 
     socket_allow_hosts(["127.0.0.1", "::1"], allow_unix_socket=True)
     yield
+
+
+class _NoWatcher:
+    """Entries must not bind the real discovery ports (6666/6667) during tests."""
+
+    def __init__(self, on_device):
+        self.on_device = on_device
+
+    async def async_start(self):
+        pass
+
+    def stop(self):
+        pass
+
+
+@pytest.fixture(autouse=True)
+def no_real_discovery_watcher():
+    from unittest.mock import patch
+
+    with patch("custom_components.tuya_lan.DiscoveryWatcher", _NoWatcher):
+        yield

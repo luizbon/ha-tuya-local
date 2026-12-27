@@ -173,3 +173,66 @@ async def test_entity_unavailable_when_device_unreachable(hass, device):
     await hass.async_block_till_done()
     assert hass.states.get("switch.lamp").state == STATE_OFF
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+# -- datapoints detected from the cloud ------------------------------------
+
+
+async def test_entry_with_detected_datapoints_uses_them(hass, device):
+    device.dps = {"7": False, "8": 10}
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="dev1",
+        title="Lamp",
+        data={**entry_data(device, "light_dimmer"), "datapoints": {"power": "7", "brightness": "8", "brightness_range": [1, 255]}},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await hass.services.async_call("light", "turn_on", {"entity_id": "light.lamp", "brightness": 255}, blocking=True)
+    assert device.dps == {"7": True, "8": 255}
+
+
+async def test_switch_entry_with_detected_datapoint(hass, device):
+    device.dps = {"3": False}
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="dev1", title="Lamp",
+                            data={**entry_data(device, "switch"), "datapoints": {"switch": "3"}})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.lamp"}, blocking=True)
+    assert device.dps["3"] is True
+
+
+async def test_watcher_is_shared_and_stopped_with_the_last_entry(hass, device):
+    from unittest.mock import patch
+
+    started, stopped = [], []
+
+    class Watcher:
+        def __init__(self, on_device):
+            self.on_device = on_device
+
+        async def async_start(self):
+            started.append(self)
+
+        def stop(self):
+            stopped.append(self)
+
+    with patch("custom_components.tuya_lan.DiscoveryWatcher", Watcher):
+        one = await setup_entry(hass, device, "switch")
+        two = MockConfigEntry(domain=DOMAIN, data={**entry_data(device), "device_id": "dev2"}, unique_id="dev2", title="B")
+        two.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(two.entry_id)
+        await hass.async_block_till_done()
+        assert len(started) == 1
+        from custom_components.tuya_lan.discovery import DiscoveredDevice
+
+        with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+            started[0].on_device(DiscoveredDevice("dev1", "10.1.1.1", "3.3"))  # a broadcast from the moved device
+        assert one.data["host"] == "10.1.1.1"
+        reload.assert_called_once_with(one.entry_id)
+        assert await hass.config_entries.async_unload(one.entry_id)
+        assert not stopped
+        assert await hass.config_entries.async_unload(two.entry_id)
+        assert stopped == started

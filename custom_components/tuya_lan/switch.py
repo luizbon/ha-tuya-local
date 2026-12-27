@@ -8,13 +8,12 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import CONF_PROFILE
 from .entity import TuyaLocalEntity
-from .profiles import DEFAULT_PROFILE, PROFILES
+from .profiles import resolve_profile
 
 
 async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddEntitiesCallback) -> None:
-    profile = PROFILES[entry.data.get(CONF_PROFILE, DEFAULT_PROFILE)]
+    profile = resolve_profile(entry.data)
     if profile.switch_dp is not None:
         async_add_entities([TuyaLocalSwitch(entry.runtime_data, entry.title, profile.switch_dp)])
 
