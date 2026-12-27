@@ -22,8 +22,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: TuyaLocalConfigEntry) ->
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     profile = resolve_profile(entry.data)
+    entry.async_on_unload(entry.add_update_listener(_options_listener(dict(entry.options))))
     await hass.config_entries.async_forward_entry_setups(entry, profile.platforms)
     return True
+
+
+def _options_listener(applied: dict):
+    """A listener that reloads the entry when its options differ from those the entities were built with.
+
+    Other updates (a device that moved: the host changes and a reload is scheduled already) must not reload twice.
+    """
+
+    async def listener(hass: HomeAssistant, entry: TuyaLocalConfigEntry) -> None:
+        if dict(entry.options) != applied:
+            await hass.config_entries.async_reload(entry.entry_id)
+
+    return listener
 
 
 async def _async_watch(hass: HomeAssistant, entry: ConfigEntry) -> None:

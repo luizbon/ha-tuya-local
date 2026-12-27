@@ -4,3 +4,5 @@ habluetooth==7.1.2
 tuya-device-sharing-sdk==0.2.15
 # Test oracle for protocol 3.5 framing, discovery and colour encodings (tests compare against its output).
 tinytuya>=1.17
+# Test oracle for colour temperature: the conversion Home Assistant's own Tuya integration uses.
+tuya-device-handlers==2027.1.0

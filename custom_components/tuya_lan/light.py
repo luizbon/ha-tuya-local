@@ -16,11 +16,11 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import colour
 from .entity import TuyaLocalEntity
-from .profiles import LightMapping, resolve_profile, scale, with_live_colour
+from .profiles import LightMapping, kelvin_to_raw, raw_to_kelvin, resolve_profile, scale, with_live_colour
 
 
 async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddEntitiesCallback) -> None:
-    profile = resolve_profile(entry.data)
+    profile = resolve_profile(entry.data, entry.options)
     if profile.light is not None:
         coordinator = entry.runtime_data
         # Entries imported before colour support get colour here, from what the device reports.
@@ -93,7 +93,7 @@ class TuyaLocalLight(TuyaLocalEntity, LightEntity):
         raw = self._dp(self._m.color_temp_dp) if self._m.color_temp_dp else None
         if raw is None:
             return None
-        return scale(raw, self._m.color_temp_range, (self._m.min_kelvin, self._m.max_kelvin))
+        return raw_to_kelvin(self._m, raw)
 
     # -- commands -------------------------------------------------------------------------------
 
@@ -106,7 +106,7 @@ class TuyaLocalLight(TuyaLocalEntity, LightEntity):
 
     def _white_dps(self, kelvin: int, bri: int | None) -> dict[str, Any]:
         m = self._m
-        dps: dict[str, Any] = {m.color_temp_dp: scale(kelvin, (m.min_kelvin, m.max_kelvin), m.color_temp_range)}
+        dps: dict[str, Any] = {m.color_temp_dp: kelvin_to_raw(m, kelvin)}
         if m.mode_dp and m.colour_dp:
             dps[m.mode_dp] = "white"
         if m.brightness_dp and bri is not None:
