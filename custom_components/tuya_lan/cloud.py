@@ -6,7 +6,7 @@ Everything here is blocking (``requests``); call it from an executor.
 
 Secrets: access tokens live only in the objects returned here and are never logged or stored.
 ``fetch_devices`` expires the session token as soon as the list is read. Only the device id,
-local key and a few descriptive fields leave this module, and the config flow keeps just
+local key, a support verdict and a few descriptive fields leave this module, and the config flow keeps just
 the id and key.
 """
 
@@ -20,13 +20,10 @@ import requests
 from tuya_sharing import LoginControl, Manager, SharingTokenListener
 
 from .const import TUYA_CLIENT_ID, TUYA_SCHEMA
-from .profiles import DEFAULT_PROFILE
+from .detect import Detection, Unsupported, classify
 
 _LOGGER = logging.getLogger(__name__)
 
-# Tuya product category codes that are lights; everything else defaults to a switch.
-_LIGHT_CATEGORIES = frozenset({"dj", "dd", "xdd", "fwd", "dc", "tgq", "tyndj"})
-_CCT_STATUS_CODES = frozenset({"temp_value", "temp_value_v2"})
 _TOKEN_KEYS = ("t", "uid", "expire_time", "access_token", "refresh_token")
 
 
@@ -45,7 +42,7 @@ class CloudDevice:
     local_key: str
     category: str
     product_name: str
-    profile: str
+    result: Detection | Unsupported  # what we can do with it, from cloud metadata alone
 
 
 @dataclass(frozen=True)
@@ -61,11 +58,16 @@ class _NoopTokenListener(SharingTokenListener):
         """Refreshed tokens are deliberately discarded: nothing is persisted."""
 
 
-def suggest_profile(category: str, status_codes: set[str]) -> str:
-    """Pick the closest built-in profile from the cloud product category and status codes."""
-    if category in _LIGHT_CATEGORIES:
-        return "light_cct" if _CCT_STATUS_CODES & status_codes else "light_dimmer"
-    return DEFAULT_PROFILE
+def _describe(d: Any) -> CloudDevice:
+    """Map an SDK device to ours, deciding support from its cloud metadata."""
+    codes = set(d.status) | set(getattr(d, "status_range", {}) or {})
+    if d.sub:
+        result: Detection | Unsupported = Unsupported("sub")
+    elif not d.local_key:
+        result = Unsupported("no_key")
+    else:
+        result = classify(d.category, codes, getattr(d, "local_strategy", {}) or {})
+    return CloudDevice(d.id, d.name, d.local_key or "", d.category, d.product_name, result)
 
 
 def _error(response: Any) -> CloudError:
@@ -111,18 +113,7 @@ def fetch_devices(login: CloudLogin) -> list[CloudDevice]:
     )
     try:
         manager.update_device_cache()
-        return [
-            CloudDevice(
-                device_id=d.id,
-                name=d.name,
-                local_key=d.local_key,
-                category=d.category,
-                product_name=d.product_name,
-                profile=suggest_profile(d.category, set(d.status)),
-            )
-            for d in manager.device_map.values()
-            if d.local_key and not d.sub
-        ]
+        return [_describe(d) for d in manager.device_map.values()]
     finally:
         try:
             manager.user_repository.unload(info["terminal_id"])

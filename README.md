@@ -35,11 +35,24 @@ Manual install: copy `custom_components/tuya_lan` into your config's `custom_com
 
 Each device has a random 16-character local key, issued by Tuya at pairing (re-pairing generates a new one).
 
-**Easiest: scan a QR code with Smart Life (no Tuya developer account).** In *Add integration → Tuya LAN* choose **Import from Smart Life**, enter your **User Code** (Smart Life / Tuya Smart app → *Me* → ⚙ → *Account and Security* → *User Code*), scan the QR code Home Assistant shows with the app's scanner, then select **Submit**. The integration lists your devices and fills in the device ID, local key and a suggested device type. It is the same login Home Assistant's built-in Tuya integration uses.
+**Easiest: import from Smart Life (no Tuya developer account).** In *Add integration → Tuya LAN* choose **Import from Smart Life**:
 
-- The login token is used once to read the device list and is then expired. It is never saved or logged. Only the device ID, local key, host, protocol version and device type are stored in the config entry.
-- The LAN address comes from UDP discovery on your network, not from the cloud. If the device is not seen, type its IP address.
-- Sub-devices (Zigbee / Bluetooth children) have no LAN endpoint and are not listed.
+1. **Scan the QR code.** Enter your **User Code** (Smart Life / Tuya Smart app → *Me* → ⚙ → *Account and Security* → *User Code*), scan the code Home Assistant shows with the app's scanner, then select **Submit**. It is the same login Home Assistant's built-in Tuya integration uses. Skipped if you already scanned (see *What is remembered*).
+2. **The network is scanned** (UDP broadcasts) for the devices' IP addresses and protocol versions.
+3. **Tick the devices to import.** The list merges your account (name, type, local key, datapoints) with the network by device ID and shows each device's status:
+   - **ready**: in your account and seen on the LAN, with IP and protocol pre-filled (pre-ticked);
+   - **on the cloud, not seen on the LAN**: tickable; you are asked for its IP address;
+   - **seen on the LAN but not in this account**, **unsupported** (locks, chargers, sensors, battery devices, sub-devices, devices without datapoints for a switch or light, protocol 3.5) and **already added**: shown with the reason, not offered.
+   Tick **Rescan the network** and submit to listen again without a new QR scan.
+4. **All chosen devices are imported in one go**, each as its own entry. A device that cannot be reached or rejects its key is reported and does not block the others. If you pick a single device you get the confirmation form (name, IP, protocol, type) instead.
+
+The device type (switch, dimmable light, tunable white light) and the datapoint numbers are taken from the cloud metadata, so a light that uses non-default datapoint IDs works without changes; you only fix what could not be detected (usually an IP address).
+
+*What is remembered.* The login token is used once to read the device list and is then expired; it is never saved or logged. The device list (names, types and **local keys**) is kept **in memory only** after a scan, so the next import skips the QR step. It lasts until Home Assistant restarts or you tick **Forget the Smart Life device list** in the list step; there is no timer. Nothing is written to disk except the config entries you create, which hold device ID, local key, host, protocol version, device type and detected datapoints.
+
+*Following IP changes.* While any entry is loaded the integration listens for the devices' UDP broadcasts. If an added device is heard on a different IP, its stored host is updated and the entry reloads. Importing also refreshes the host of added devices that moved.
+
+- Sub-devices (Zigbee / Bluetooth children) have no LAN endpoint and are not offered.
 - Heads up: this uses the Tuya client ID that Home Assistant's own Tuya integration is registered with (`HA_...`; Tuya has no separate client ID for third parties on this login). It is not ours, so Tuya could in principle change or block it. If that happens the manual route below still works.
 
 **Manual alternative:**
@@ -56,8 +69,8 @@ This integration uses the Home Assistant domain `tuya_lan` and the folder `custo
 
 Add the integration and choose:
 
-- **Import from Smart Life**: the QR flow above, then a short confirmation step (name, host, protocol version, device type).
-- **Discover on my network**: listens for the device's UDP broadcasts for a few seconds, then asks for the key. It fills in IP, device ID and protocol version.
+- **Import from Smart Life**: the multi-device flow above.
+- **Add one discovered device**: listens for the device's UDP broadcasts for a few seconds, then asks for the key. It fills in IP, device ID and protocol version.
 - **Enter details manually**: host / IP, device ID, local key, protocol version (`3.3` or `3.4`) and device type.
 
 The flow connects and queries the device before saving, so a wrong IP, key or version is reported immediately. Give the device a DHCP reservation so its IP does not change.

@@ -13,13 +13,12 @@ from homeassistant.components.light import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import CONF_PROFILE
 from .entity import TuyaLocalEntity
-from .profiles import DEFAULT_PROFILE, PROFILES, LightMapping, scale
+from .profiles import LightMapping, resolve_profile, scale
 
 
 async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddEntitiesCallback) -> None:
-    profile = PROFILES[entry.data.get(CONF_PROFILE, DEFAULT_PROFILE)]
+    profile = resolve_profile(entry.data)
     if profile.light is not None:
         async_add_entities([TuyaLocalLight(entry.runtime_data, entry.title, profile.light)])
 

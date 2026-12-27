@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from typing import Any
 
 from homeassistant.const import Platform
+
+from .const import CONF_DATAPOINTS, CONF_PROFILE
 
 
 @dataclass(frozen=True)
@@ -46,6 +50,26 @@ PROFILES: dict[str, DeviceProfile] = {
     )
 }
 DEFAULT_PROFILE = "switch"
+
+
+def resolve_profile(data: Mapping[str, Any]) -> DeviceProfile:
+    """The entry's profile, with its datapoints overridden by those detected from the cloud (if any)."""
+    base = PROFILES[data.get(CONF_PROFILE, DEFAULT_PROFILE)]
+    dps = data.get(CONF_DATAPOINTS)
+    if not dps:
+        return base
+    if base.light is None:
+        return replace(base, switch_dp=str(dps["switch"]))
+    m = base.light
+    light = replace(
+        m,
+        power_dp=str(dps["power"]),
+        brightness_dp=dps.get("brightness"),
+        brightness_range=tuple(dps.get("brightness_range", m.brightness_range)),
+        color_temp_dp=dps.get("color_temp"),
+        color_temp_range=tuple(dps.get("color_temp_range", m.color_temp_range)),
+    )
+    return replace(base, light=light)
 
 
 def scale(value: float, src: tuple[int, int], dst: tuple[int, int]) -> int:

@@ -4,8 +4,8 @@
       "user": {
         "title": "Add Tuya device",
         "menu_options": {
-          "smartlife": "Import from Smart Life (scan QR code)",
-          "discover": "Discover on my network",
+          "smartlife": "Import from Smart Life (scan QR code, several devices)",
+          "discover": "Add one discovered device",
           "manual": "Enter details manually"
         }
       },
@@ -29,7 +29,7 @@
       },
       "smartlife": {
         "title": "Smart Life account",
-        "description": "Open the Smart Life or Tuya Smart app → Me → ⚙ Settings → Account and Security → User Code, and enter it here. No Tuya developer account is needed.",
+        "description": "Open the Smart Life or Tuya Smart app → Me → ⚙ Settings → Account and Security → User Code, and enter it here. No Tuya developer account is needed. The login token is used once and then expired. Your device list (names and local keys) is kept in memory only, so later imports need no new scan; it is forgotten when Home Assistant restarts or when you choose to forget it.",
         "data": {
           "user_code": "User Code"
         }
@@ -41,13 +41,6 @@
           "QR": "QR code"
         }
       },
-      "smartlife_pick": {
-        "title": "Choose a device",
-        "description": "Only devices with a local key are listed. Add each device separately.",
-        "data": {
-          "device_id": "Device"
-        }
-      },
       "smartlife_confirm": {
         "title": "Device settings",
         "description": "The device ID and local key were read from your account. Check the LAN address, protocol version and type.",
@@ -57,6 +50,23 @@
           "protocol_version": "Protocol version",
           "profile": "Device type"
         }
+      },
+      "smartlife_fix": {
+        "title": "IP address needed",
+        "description": "{device} is in your account but was not heard on the LAN. Enter its IP address (a DHCP reservation keeps it stable).",
+        "data": {
+          "host": "Host / IP address",
+          "protocol_version": "Protocol version"
+        }
+      },
+      "smartlife_pick": {
+        "title": "Choose devices to import",
+        "description": "Your Smart Life devices (name, key, type) matched by device ID with what was heard on the network (IP address, protocol). Tick the devices to import; one that was not seen on the network will ask for its IP address.\n\nNot offered:\n{skipped}\n\n**Rescan the network** listens again without a new QR scan. **Forget the Smart Life device list** clears what was read from your account and asks for a new QR scan.",
+        "data": {
+          "devices": "Devices",
+          "rescan": "Rescan the network",
+          "forget_login": "Forget the Smart Life device list and scan a new QR code"
+        }
       }
     },
     "error": {
@@ -64,12 +74,14 @@
       "invalid_auth": "The device rejected the local key (or the protocol version is wrong).",
       "invalid_local_key": "The local key must be exactly 16 characters.",
       "no_devices_found": "No new devices were found; enter the details manually.",
-      "login_error": "Login failed: {msg} (code {code}). If you have not scanned the code yet, scan it and try again."
+      "login_error": "Login failed: {msg} (code {code}). If you have not scanned the code yet, scan it and try again.",
+      "none_selected": "Tick at least one device, or close this window."
     },
     "abort": {
       "already_configured": "This device is already configured.",
       "cloud_error": "Could not read your devices from the Tuya cloud. Try again later.",
-      "no_cloud_devices": "No new devices with a local key were found in this account."
+      "no_cloud_devices": "No device can be added right now:\n{skipped}",
+      "bulk_result": "{summary}"
     }
   }
 }

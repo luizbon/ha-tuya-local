@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_NAME
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import selector
 from tuya_sharing import LoginControl
 
@@ -14,6 +16,10 @@ from . import cloud
 from . import protocol as p
 from .client import TuyaLocalClient
 from .const import (
+    CONF_DATAPOINTS,
+    CONF_DEVICES,
+    CONF_FORGET,
+    CONF_RESCAN,
     CONF_DEVICE_ID,
     CONF_LOCAL_KEY,
     CONF_PROFILE,
@@ -23,8 +29,19 @@ from .const import (
     DEFAULT_VERSION,
     DOMAIN,
 )
-from .discovery import DiscoveredDevice, async_discover
+from .importer import ImportItem, Status, entry_payload, plan_import
+from .discovery import DiscoveredDevice, async_discover, async_update_known_hosts
 from .profiles import DEFAULT_PROFILE, PROFILES
+
+# Where the account's device list (with local keys, but never tokens) is kept after one QR scan.
+# Lives only in memory (``hass.data``): gone on restart or when the user chooses to forget it.
+CACHE_KEY = f"{DOMAIN}_account_devices"
+
+IMPORT_ABORT_TEXT = {
+    "cannot_connect": "could not connect to the device",
+    "invalid_auth": "the device rejected the key or protocol version",
+    "already_configured": "already added",
+}
 
 
 async def validate_connection(host: str, device_id: str, local_key: str, version: str, port: int = DEFAULT_PORT) -> None:
@@ -48,14 +65,27 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
         self._user_code = ""
         self._qr_token = ""
         self._login: cloud.CloudLogin | None = None
-        self._cloud_devices: dict[str, cloud.CloudDevice] = {}
-        self._cloud_pick: cloud.CloudDevice | None = None
+        self._items: dict[str, ImportItem] = {}
+        self._cloud_pick: ImportItem | None = None
+        self._chosen: list[str] = []
+        self._needs_ip: list[str] = []
+        self._fixed: dict[str, tuple[str, str]] = {}
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(step_id="user", menu_options=["smartlife", "discover", "manual"])
 
+    # -- import from Smart Life ----------------------------------------------------------------
+    # Order: 1 QR scan (skipped when the account's devices are cached), 2 scan the network,
+    # 3 tick devices, 4 import them all.
+
+    def _cached(self) -> list[cloud.CloudDevice] | None:
+        """The account's devices from an earlier QR scan, or None."""
+        return self.hass.data.get(CACHE_KEY)
+
     async def async_step_smartlife(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Ask for the Smart Life User Code, then show a QR code to scan."""
+        """Step 1: use the cached account devices, or ask for the User Code and show a QR code."""
+        if self._cached() is not None and user_input is None:
+            return await self._scan_and_pick()
         errors: dict[str, str] = {}
         placeholders: dict[str, str] = {}
         if user_input is not None:
@@ -92,7 +122,7 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_smartlife_scan(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Show the QR code; on submit, check the scan and list the account's devices."""
+        """Show the QR code; on submit, check the scan and read the account's devices once."""
         if user_input is None:
             return self._qr_form()
         login, err = await self.hass.async_add_executor_job(
@@ -107,54 +137,165 @@ class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):
             devices = await self.hass.async_add_executor_job(cloud.fetch_devices, login)
         except Exception:  # noqa: BLE001 - requests/SDK errors; never echo them, they may carry URLs with tokens
             return self.async_abort(reason="cloud_error")
-        configured = {e.unique_id for e in self._async_current_entries()}
-        self._cloud_devices = {d.device_id: d for d in devices if d.device_id not in configured}
-        if not self._cloud_devices:
-            return self.async_abort(reason="no_cloud_devices")
-        # LAN addresses come from UDP broadcasts, not from the cloud (which only knows the public IP).
-        self._discovered = await async_discover()
+        # Memory only: the devices (with their keys) but no tokens, which were expired right after reading.
+        self.hass.data[CACHE_KEY] = devices
+        return await self._scan_and_pick()
+
+    async def _scan_and_pick(self) -> ConfigFlowResult:
+        """Step 2: listen on the network; then step 3, the list."""
+        await self._async_scan_lan()
         return await self.async_step_smartlife_pick()
 
+    async def _async_scan_lan(self) -> None:
+        """Listen for broadcasts and merge them with the account's devices by device ID."""
+        # LAN addresses come from UDP broadcasts, not from the cloud (which only knows the public IP).
+        self._discovered = await async_discover()
+        async_update_known_hosts(self.hass, self._discovered.values())  # added devices that moved
+        configured = {e.unique_id for e in self._async_current_entries()}
+        self._items = {i.device_id: i for i in plan_import(self._cached() or [], self._discovered, configured)}
+
+    def _skipped_text(self) -> str:
+        lines = [f"- {i.label}" for i in self._items.values() if not i.selectable]
+        return "\n".join(lines) or "none"
+
     async def async_step_smartlife_pick(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Step 3: tick devices. Rescan the network or forget the cached account devices from here."""
+        errors: dict[str, str] = {}
+        ticked: list[str] | None = None
         if user_input is not None:
-            self._cloud_pick = self._cloud_devices[user_input[CONF_DEVICE_ID]]
+            ticked = user_input.get(CONF_DEVICES, [])
+            if user_input.get(CONF_FORGET):
+                self.hass.data.pop(CACHE_KEY, None)
+                return await self.async_step_smartlife()  # asks for the User Code, shows a new QR code
+            if user_input.get(CONF_RESCAN):
+                await self._async_scan_lan()  # no QR scan: the account's devices are cached
+            else:
+                chosen = [i for i in ticked if i in self._items and self._items[i].selectable]
+                if chosen:
+                    return await self._start_import(chosen)
+                errors["base"] = "none_selected"
+        options = [{"value": i.device_id, "label": i.label} for i in self._items.values() if i.selectable]
+        default = self._default_ticks(ticked)
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_DEVICES, default=default): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=options, multiple=True, mode=selector.SelectSelectorMode.LIST)
+                ),
+                vol.Optional(CONF_RESCAN, default=False): bool,
+                vol.Optional(CONF_FORGET, default=False): bool,
+            }
+        )
+        return self.async_show_form(
+            step_id="smartlife_pick",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={"skipped": self._skipped_text()},
+        )
+
+    def _default_ticks(self, ticked: list[str] | None) -> list[str]:
+        """First view: tick what is ready. After a rescan: keep the user's ticks that are still selectable."""
+        if ticked is None:
+            return [i for i, item in self._items.items() if item.status is Status.READY]
+        return [i for i in ticked if i in self._items and self._items[i].selectable]
+
+    async def _start_import(self, chosen: list[str]) -> ConfigFlowResult:
+        """Step 4: one device gets the confirmation form; several are imported together."""
+        self._chosen = chosen
+        if len(chosen) == 1:
+            self._cloud_pick = self._items[chosen[0]]
             return await self.async_step_smartlife_confirm()
-        choices = {d.device_id: f"{d.name} ({d.product_name})" for d in self._cloud_devices.values()}
-        return self.async_show_form(step_id="smartlife_pick", data_schema=vol.Schema({vol.Required(CONF_DEVICE_ID): vol.In(choices)}))
+        self._needs_ip = [i for i in chosen if self._items[i].status is Status.NEEDS_IP]
+        return await self._next_fix_or_import()
+
+    async def _next_fix_or_import(self) -> ConfigFlowResult:
+        if self._needs_ip:
+            return await self.async_step_smartlife_fix()
+        return await self._import_chosen()
+
+    async def async_step_smartlife_fix(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Ask for the address of one chosen device that UDP discovery did not hear."""
+        item = self._items[self._needs_ip[0]]
+        if user_input is not None:
+            self._fixed[item.device_id] = (user_input[CONF_HOST].strip(), user_input[CONF_PROTOCOL_VERSION])
+            self._needs_ip.pop(0)
+            return await self._next_fix_or_import()
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_HOST): str,
+                vol.Required(CONF_PROTOCOL_VERSION, default=DEFAULT_VERSION): vol.In(p.SUPPORTED_VERSIONS),
+            }
+        )
+        return self.async_show_form(
+            step_id="smartlife_fix", data_schema=schema, description_placeholders={"device": item.name}
+        )
+
+    async def _import_chosen(self) -> ConfigFlowResult:
+        """Create every chosen device as its own entry; one failing device never blocks the others."""
+        payloads = []
+        for dev_id in self._chosen:
+            item = self._items[dev_id]
+            host, version = self._fixed.get(dev_id, (item.host, item.version))
+            payloads.append(entry_payload(item, host, version))
+        results = await asyncio.gather(*(self._import_one(pl) for pl in payloads))
+        added = [name for name, outcome in results if outcome is None]
+        failed = [f"{name} ({outcome})" for name, outcome in results if outcome is not None]
+        summary = "Added: " + (", ".join(added) or "nothing") + "."
+        if failed:
+            summary += " Not added: " + ", ".join(failed) + "."
+        return self.async_abort(reason="bulk_result", description_placeholders={"summary": summary})
+
+    async def _import_one(self, payload: dict[str, Any]) -> tuple[str, str | None]:
+        """Run a child import flow. Returns (name, None) on success or (name, short reason)."""
+        try:
+            result = await self.hass.config_entries.flow.async_init(
+                DOMAIN, context={"source": SOURCE_IMPORT}, data=payload
+            )
+        except Exception:  # noqa: BLE001 - never echo: the error could mention the payload
+            return payload["name"], "unexpected error"
+        if result["type"] is FlowResultType.CREATE_ENTRY:
+            return payload["name"], None
+        return payload["name"], IMPORT_ABORT_TEXT.get(result.get("reason", ""), "could not be added")
+
+    async def async_step_import(self, data: dict[str, Any]) -> ConfigFlowResult:
+        """Add one device from a bulk import: validate it, then create the entry."""
+        await self.async_set_unique_id(data[CONF_DEVICE_ID])
+        self._abort_if_unique_id_configured()
+        try:
+            await validate_connection(data[CONF_HOST], data[CONF_DEVICE_ID], data[CONF_LOCAL_KEY], data[CONF_PROTOCOL_VERSION])
+        except p.TuyaAuthError:
+            return self.async_abort(reason="invalid_auth")
+        except p.TuyaError:
+            return self.async_abort(reason="cannot_connect")
+        return self.async_create_entry(title=data[CONF_NAME], data={k: v for k, v in data.items() if k != CONF_NAME})
 
     async def async_step_smartlife_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Confirm host / version / profile. The local key is filled in server-side, never shown."""
-        dev = self._cloud_pick
-        assert dev is not None
+        """One device chosen: confirm host / version / profile. The local key is never shown."""
+        item = self._cloud_pick
+        assert item is not None
+        dev = item.device
         errors: dict[str, str] = {}
-        seen = self._discovered.get(dev.device_id)
         d = {
             CONF_NAME: dev.name,
-            CONF_HOST: seen.host if seen else "",
-            CONF_PROTOCOL_VERSION: seen.version if seen and seen.version in p.SUPPORTED_VERSIONS else DEFAULT_VERSION,
-            CONF_PROFILE: dev.profile,
+            CONF_HOST: item.host,
+            CONF_PROTOCOL_VERSION: item.version,
+            CONF_PROFILE: dev.result.profile,
         }
         if user_input is not None:
             d = {**d, **user_input}
             await self.async_set_unique_id(dev.device_id)
             self._abort_if_unique_id_configured()
+            payload = entry_payload(item, d[CONF_HOST], d[CONF_PROTOCOL_VERSION], d[CONF_NAME])
+            payload[CONF_PROFILE] = d[CONF_PROFILE]
+            if d[CONF_PROFILE] != dev.result.profile:
+                payload.pop(CONF_DATAPOINTS, None)  # detected datapoints belong to the detected profile
             try:
-                await validate_connection(d[CONF_HOST], dev.device_id, dev.local_key, d[CONF_PROTOCOL_VERSION])
+                await validate_connection(payload[CONF_HOST], dev.device_id, dev.local_key, payload[CONF_PROTOCOL_VERSION])
             except p.TuyaAuthError:
                 errors["base"] = "invalid_auth"
             except p.TuyaError:
                 errors["base"] = "cannot_connect"
             else:
-                return self.async_create_entry(
-                    title=d[CONF_NAME],
-                    data={
-                        CONF_HOST: d[CONF_HOST],
-                        CONF_DEVICE_ID: dev.device_id,
-                        CONF_LOCAL_KEY: dev.local_key,
-                        CONF_PROTOCOL_VERSION: d[CONF_PROTOCOL_VERSION],
-                        CONF_PROFILE: d[CONF_PROFILE],
-                    },
-                )
+                return self.async_create_entry(title=payload[CONF_NAME], data={k: v for k, v in payload.items() if k != CONF_NAME})
         schema = vol.Schema(
             {
                 vol.Required(CONF_NAME, default=d[CONF_NAME]): str,
