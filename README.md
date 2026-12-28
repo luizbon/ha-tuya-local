@@ -2,7 +2,7 @@
 
 A Home Assistant custom integration (HACS) that controls Tuya devices **directly over your LAN**. Home Assistant talks to the device on TCP port 6668. Nothing is sent to the Tuya cloud while it runs.
 
-> Status: early (0.2.1). Switches, lights (on/off, brightness, color temperature, RGB colour) and EV charger datapoints, over protocol 3.3, 3.4 and 3.5. Tested against simulated devices and cross-checked against `tinytuya` (frames, session keys, discovery, colour encodings); not yet validated on real hardware.
+> Status: early (0.3.0). Switches, lights (on/off, brightness, color temperature, RGB colour) and EV charger datapoints, over protocol 3.3, 3.4 and 3.5. Tested against simulated devices and cross-checked against `tinytuya` (frames, session keys, discovery, colour encodings); not yet validated on real hardware.
 
 ## How it works
 
@@ -51,6 +51,8 @@ The device type (switch, dimmable light, tunable white light, colour light, EV c
 *What is remembered.* The login token is used once to read the device list and is then expired; it is never saved or logged. The device list (names, types and **local keys**) is kept **in memory only** after a scan, so the next import skips the QR step. It lasts until Home Assistant restarts or you tick **Forget the Smart Life device list** in the list step; there is no timer. Nothing is written to disk except the config entries you create, which hold device ID, local key, host, protocol version, device type and detected datapoints.
 
 *Following IP changes.* While any entry is loaded the integration listens for the devices' UDP broadcasts. If an added device is heard on a different IP, its stored host is updated and the entry reloads. Importing also refreshes the host of added devices that moved.
+
+*Searching when a device stops answering.* If a device does not answer on its last known IP (it moved, the IP was taken over by another device, or it dropped off), the integration actively searches the network: it listens for broadcasts and sends the protocol 3.5 discovery request from each interface, then matches the reply **by device ID only**. The stored IP is updated and the entry reconnects. A device that still answers on its stored IP is never moved, and the announced address must be a plain unicast IPv4 address. Searches back off (30 s, doubling up to 1 h per device, and one search is shared by all offline devices), so a device that is switched off does not cause constant scanning. Keys are never logged. This needs UDP broadcast to reach Home Assistant; across VLANs or in a container without host networking, use a DHCP reservation instead.
 
 - Sub-devices (Zigbee / Bluetooth children) have no LAN endpoint and are not offered.
 - Heads up: this uses the Tuya client ID that Home Assistant's own Tuya integration is registered with (`HA_...`; Tuya has no separate client ID for third parties on this login). It is not ours, so Tuya could in principle change or block it. If that happens the manual route below still works.
