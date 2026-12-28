@@ -32,8 +32,8 @@ def entry_data(device, profile="switch"):
             "protocol_version": device.version, "profile": profile}
 
 
-async def setup_entry(hass, device, profile):
-    entry = MockConfigEntry(domain=DOMAIN, data=entry_data(device, profile), unique_id="dev1", title="Lamp")
+async def setup_entry(hass, device, profile, options=None):
+    entry = MockConfigEntry(domain=DOMAIN, data=entry_data(device, profile), unique_id="dev1", title="Lamp", options=options or {})
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -166,7 +166,7 @@ async def test_discover_nothing_falls_back_to_manual(hass):
 
 
 async def test_switch_state_transitions(hass, device):
-    await setup_entry(hass, device, "switch")
+    await setup_entry(hass, device, "switch", {"connection": "persistent"})  # pushes need a held connection
     assert hass.states.get("switch.lamp").state == STATE_OFF
     await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.lamp"}, blocking=True)
     assert device.dps["1"] is True
@@ -217,6 +217,7 @@ async def test_entity_unavailable_when_device_unreachable(hass, device):
     await hass.async_block_till_done()
     assert hass.states.get("switch.lamp").state == STATE_UNAVAILABLE
     device.silent = False
+    entry.runtime_data.client._retry.reset()  # the client rightly waits after a timeout; skip the wait here
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
     assert hass.states.get("switch.lamp").state == STATE_OFF
@@ -357,6 +358,7 @@ async def test_recovery_resets_the_backoff(hass, device):
     device.silent = True
     await coord.async_refresh()
     device.silent = False
+    coord.client._retry.reset()  # the client's own wait after a timeout is tested in test_client
     await coord.async_refresh()
     assert coord.last_update_success
     device.silent = True

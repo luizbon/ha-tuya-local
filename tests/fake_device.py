@@ -18,6 +18,7 @@ class FakeDevice:
         self.dps = dict(dps or {"1": False})
         self.received: list[tuple[int, dict | None]] = []
         self.silent = False  # when True, never answer (timeout tests)
+        self.retcode = 0  # return code on every answer (1: the device refuses)
         self._writers: list[asyncio.StreamWriter] = []
         self._server: asyncio.Server | None = None
         self.port = 0
@@ -76,14 +77,14 @@ class FakeDevice:
                 if self.silent:
                     continue
                 if cmd == p.HEART_BEAT:
-                    writer.write(self._reply(cmd, seq, b""))
+                    writer.write(self._reply(cmd, seq, b"", self.retcode))
                 elif cmd in (p.DP_QUERY, p.DP_QUERY_NEW):
                     body = {"devId": "dev", "dps": self.dps}
-                    writer.write(self._reply(cmd, seq, json.dumps(body).encode()))
+                    writer.write(self._reply(cmd, seq, json.dumps(body).encode(), self.retcode))
                 elif cmd in (p.CONTROL, p.CONTROL_NEW):
                     new = data["dps"] if cmd == p.CONTROL else data["data"]["dps"]
                     self.dps.update(new)
-                    writer.write(self._reply(cmd, seq, b""))
+                    writer.write(self._reply(cmd, seq, b"", self.retcode))
         except (asyncio.IncompleteReadError, ConnectionError, p.TuyaError):
             pass
         finally:

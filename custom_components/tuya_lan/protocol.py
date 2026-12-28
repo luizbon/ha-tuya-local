@@ -327,7 +327,7 @@ def parse_json(plain: bytes) -> dict[str, Any] | None:
     try:
         data = json.loads(plain)
     except ValueError as err:
-        raise TuyaProtocolError(f"device replied with non-JSON data: {plain[:40]!r}") from err
+        raise TuyaProtocolError(f"device replied with {len(plain)} bytes that are not JSON") from err
     return data if isinstance(data, dict) else None
 
 

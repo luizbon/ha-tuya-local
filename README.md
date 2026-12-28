@@ -2,7 +2,7 @@
 
 A Home Assistant custom integration (HACS) that controls Tuya devices **directly over your LAN**. Home Assistant talks to the device on TCP port 6668. Nothing is sent to the Tuya cloud while it runs.
 
-> Status: early (0.3.0). Switches, lights (on/off, brightness, color temperature, RGB colour) and EV charger datapoints, over protocol 3.3, 3.4 and 3.5. Tested against simulated devices and cross-checked against `tinytuya` (frames, session keys, discovery, colour encodings); not yet validated on real hardware.
+> Status: early (0.4.0). Switches, lights (on/off, brightness, color temperature, RGB colour) and EV charger datapoints, over protocol 3.3, 3.4 and 3.5. Tested against simulated devices and cross-checked against `tinytuya` (frames, session keys, discovery, colour encodings); not yet validated on real hardware.
 
 ## How it works
 
@@ -16,8 +16,8 @@ A Home Assistant custom integration (HACS) that controls Tuya devices **directly
 Under the hood (`custom_components/tuya_lan/`):
 
 - `protocol.py`: pure frame codec. Tuya protocol **v3.3** (CRC32, AES-128-ECB), **v3.4** (HMAC-SHA256, per-connection session key negotiated from two nonces) and **v3.5** (`0x6699` frames, AES-128-GCM, session key negotiated the same way).
-- `client.py`: asyncio TCP client for port 6668. It sends heartbeats, queries and commands datapoints (DPS), and receives pushed status updates.
-- `coordinator.py`: a `DataUpdateCoordinator`. It polls every 30 s, reconnects on the next refresh after a drop, and marks entities unavailable while the device is unreachable.
+- `client.py`: asyncio TCP client for port 6668. Connect, request and close are serialized by one lock; failed attempts back off (5 s, doubling to 5 min); it queries and commands datapoints (DPS) and, in persistent mode, sends heartbeats when the connection is idle and receives pushed updates.
+- `coordinator.py`: a `DataUpdateCoordinator`. It polls every 30 s (adjustable), reconnects on the next poll after a drop (never at once), and marks entities unavailable while the device is unreachable.
 - `profiles.py`: maps a device's DPS onto Home Assistant features (see below).
 - `config_flow.py` / `discovery.py`: UDP discovery (including the port 7000 request v3.5 devices answer) and manual setup.
 
@@ -76,6 +76,18 @@ Add the integration and choose:
 - **Enter details manually**: host / IP, device ID, local key, protocol version (`auto`, `3.3`, `3.4` or `3.5`) and device type.
 
 The flow connects and queries the device before saving, so a wrong IP, key or version is reported immediately. Give the device a DHCP reservation so its IP does not change.
+
+### Connection options (per device)
+
+Configure the device and choose **Configure**:
+
+- **Connection**: *On demand* (default) connects for each poll or command and hangs up, as TinyTuya does by default. It is gentlest on the device and leaves its single connection slot free for the Tuya app; changes made at the device appear at the next poll. *Persistent* keeps one connection open, with a heartbeat after the configured silence, and receives changes at once.
+- **Poll interval** (10-3600 s) and **heartbeat** (5-60 s, persistent only).
+- **Log every exchange**: logs each frame's command, sequence number and return code at INFO. Payloads, datapoint values and keys are never logged.
+
+To see whether an entry polls while nothing uses it, download the device's **diagnostics** (device page, three dots): `activity` shows polls, commands sent from Home Assistant, connects and `polling_while_unused`.
+
+A device that answers with a non-zero return code (1 is common) is treated as alive: the connection is kept and no network search starts.
 
 ### Device types (profiles)
 

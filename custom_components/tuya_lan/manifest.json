@@ -6,8 +6,8 @@
   "dependencies": ["network"],
   "documentation": "https://github.com/luizbon/ha-tuya-local",
   "integration_type": "device",
-  "iot_class": "local_push",
+  "iot_class": "local_polling",
   "issue_tracker": "https://github.com/luizbon/ha-tuya-local/issues",
   "requirements": ["tuya-device-sharing-sdk>=0.2.15"],
-  "version": "0.3.0"
+  "version": "0.4.0"
 }

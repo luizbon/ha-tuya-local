@@ -87,9 +87,13 @@
   "options": {
     "step": {
       "init": {
-        "title": "Light colour temperature range",
-        "description": "The coldest and warmest colour temperature this light reaches, in Kelvin. The Tuya cloud does not report it, so the default (2000-6500 K) is the one Home Assistant's own Tuya integration uses; change it only if this light differs. Saving reloads the device.",
+        "title": "Connection and light settings",
+        "description": "How this integration talks to the device. On demand connects for each poll or command and hangs up, like TinyTuya does by default; it is gentlest on the device and leaves its connection free for the Tuya app, but changes made at the device show up only at the next poll. Persistent keeps one connection open with a heartbeat and receives changes at once. Saving reloads the device. The Kelvin range (lights only) is not reported by the Tuya cloud; the default (2000-6500 K) is the one Home Assistant's own Tuya integration uses.",
         "data": {
+          "connection": "Connection",
+          "scan_interval": "Poll interval (seconds)",
+          "heartbeat_interval": "Heartbeat after silence (seconds, persistent only)",
+          "log_traffic": "Log every exchange (command, sequence, return code; no data)",
           "min_kelvin": "Warmest (K)",
           "max_kelvin": "Coolest (K)"
         }
@@ -97,9 +101,14 @@
     },
     "error": {
       "kelvin_order": "Warmest must be lower than coolest."
-    },
-    "abort": {
-      "no_options": "This device has no options."
+    }
+  },
+  "selector": {
+    "connection": {
+      "options": {
+        "on_demand": "On demand (connect per poll or command)",
+        "persistent": "Persistent (keep one connection open)"
+      }
     }
   }
 }
