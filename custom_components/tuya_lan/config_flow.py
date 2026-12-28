@@ -17,6 +17,17 @@ from . import cloud
 from . import protocol as p
 from .client import TuyaLocalClient
 from .const import (
+    CONF_CONNECTION,
+    CONF_HEARTBEAT,
+    CONF_LOG_TRAFFIC,
+    CONF_SCAN_INTERVAL,
+    CONNECTION_ON_DEMAND,
+    CONNECTION_PERSISTENT,
+    DEFAULT_CONNECTION,
+    DEFAULT_HEARTBEAT_SECONDS,
+    HEARTBEAT_LIMITS,
+    SCAN_INTERVAL_LIMITS,
+    SCAN_INTERVAL_SECONDS,
     CONF_DATAPOINTS,
     CONF_DEVICES,
     CONF_FORGET,
@@ -88,26 +99,38 @@ KELVIN_LIMITS = (1000, 10000)
 
 
 class TuyaLocalOptionsFlow(OptionsFlow):
-    """Per-device settings. Today: the Kelvin range of a light, which the Tuya cloud does not report."""
+    """Per-device settings: how gently to talk to the device, and a light's Kelvin range (the Tuya cloud
+    does not report it)."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         light = resolve_profile(self.config_entry.data, self.config_entry.options).light
-        if light is None:
-            return self.async_abort(reason="no_options")
         errors: dict[str, str] = {}
         if user_input is not None:
-            if user_input[CONF_MIN_KELVIN] < user_input[CONF_MAX_KELVIN]:
+            if light is None or user_input[CONF_MIN_KELVIN] < user_input[CONF_MAX_KELVIN]:
                 return self.async_create_entry(data=user_input)
             errors["base"] = "kelvin_order"
-        current = user_input or {CONF_MIN_KELVIN: light.min_kelvin, CONF_MAX_KELVIN: light.max_kelvin}
-        kelvin = vol.All(vol.Coerce(int), vol.Range(*KELVIN_LIMITS))
-        schema = vol.Schema(
-            {
-                vol.Required(CONF_MIN_KELVIN, default=current[CONF_MIN_KELVIN]): kelvin,
-                vol.Required(CONF_MAX_KELVIN, default=current[CONF_MAX_KELVIN]): kelvin,
-            }
-        )
-        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
+        current = {**self.config_entry.options, **(user_input or {})}
+        fields: dict[Any, Any] = {
+            vol.Required(CONF_CONNECTION, default=current.get(CONF_CONNECTION, DEFAULT_CONNECTION)): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[CONNECTION_ON_DEMAND, CONNECTION_PERSISTENT],
+                    translation_key=CONF_CONNECTION,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Required(CONF_SCAN_INTERVAL, default=current.get(CONF_SCAN_INTERVAL, SCAN_INTERVAL_SECONDS)): vol.All(
+                vol.Coerce(int), vol.Range(*SCAN_INTERVAL_LIMITS)
+            ),
+            vol.Required(CONF_HEARTBEAT, default=current.get(CONF_HEARTBEAT, DEFAULT_HEARTBEAT_SECONDS)): vol.All(
+                vol.Coerce(int), vol.Range(*HEARTBEAT_LIMITS)
+            ),
+            vol.Required(CONF_LOG_TRAFFIC, default=current.get(CONF_LOG_TRAFFIC, False)): bool,
+        }
+        if light is not None:
+            kelvin = vol.All(vol.Coerce(int), vol.Range(*KELVIN_LIMITS))
+            fields[vol.Required(CONF_MIN_KELVIN, default=current.get(CONF_MIN_KELVIN, light.min_kelvin))] = kelvin
+            fields[vol.Required(CONF_MAX_KELVIN, default=current.get(CONF_MAX_KELVIN, light.max_kelvin))] = kelvin
+        return self.async_show_form(step_id="init", data_schema=vol.Schema(fields), errors=errors)
 
 
 class TuyaLocalConfigFlow(ConfigFlow, domain=DOMAIN):

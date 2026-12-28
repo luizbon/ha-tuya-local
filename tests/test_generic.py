@@ -120,10 +120,10 @@ async def charger(request):
     await d.stop()
 
 
-async def setup(hass, device):
+async def setup(hass, device, options=None):
     data = {"host": "127.0.0.1", "port": device.port, "device_id": "ev1", "local_key": KEY, "protocol_version": device.version,
             "profile": "generic", "datapoints": {"entities": list(entities().values())}}
-    entry = MockConfigEntry(domain=DOMAIN, data=data, unique_id="ev1", title="Charger")
+    entry = MockConfigEntry(domain=DOMAIN, data=data, unique_id="ev1", title="Charger", options=options or {})
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -170,7 +170,7 @@ async def test_start_and_stop_is_a_select_that_writes_only_when_chosen(hass, cha
 
 
 async def test_state_pushed_by_the_device_updates_the_sensors(hass, charger):
-    await setup(hass, charger)
+    await setup(hass, charger, {"connection": "persistent"})  # pushes need a held connection
     charger.push({DP["device_state"]: "charging", DP["device_consumption"]: 2000})
     for _ in range(50):
         await hass.async_block_till_done()

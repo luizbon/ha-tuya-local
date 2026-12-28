@@ -109,7 +109,10 @@ async def test_the_options_flow_changes_the_range_and_reloads_the_light(hass, de
     r = await hass.config_entries.options.async_init(entry.entry_id)
     assert r["type"] is FlowResultType.FORM
     defaults = {str(k): k.default() for k in r["data_schema"].schema}
-    assert defaults == {"min_kelvin": 2000, "max_kelvin": 6500}
+    assert defaults == {
+        "connection": "on_demand", "scan_interval": 30, "heartbeat_interval": 10, "log_traffic": False,
+        "min_kelvin": 2000, "max_kelvin": 6500,
+    }
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"min_kelvin": 1000, "max_kelvin": 5000})
     assert r["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
@@ -127,7 +130,7 @@ async def test_the_options_flow_refuses_a_backwards_range_and_keeps_the_form_ope
     assert entry.options == {}
 
 
-async def test_devices_without_a_light_have_no_options(hass):
+async def test_devices_without_a_light_still_have_the_connection_options_but_no_kelvin(hass):
     plug = FakeDevice(KEY, "3.3", {"1": False})
     await plug.start()
     try:
@@ -136,7 +139,8 @@ async def test_devices_without_a_light_have_no_options(hass):
         entry.add_to_hass(hass)
         assert await hass.config_entries.async_setup(entry.entry_id)
         r = await hass.config_entries.options.async_init(entry.entry_id)
-        assert r["type"] is FlowResultType.ABORT and r["reason"] == "no_options"
+        assert r["type"] is FlowResultType.FORM
+        assert {str(k) for k in r["data_schema"].schema} == {"connection", "scan_interval", "heartbeat_interval", "log_traffic"}
     finally:
         await plug.stop()
 

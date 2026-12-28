@@ -22,7 +22,22 @@ DEFAULT_MAX_KELVIN = 6500
 
 DEFAULT_PORT = 6668
 DEFAULT_VERSION = "3.3"
+
+# How the integration talks to a device (all adjustable per device in the entry's options).
+# TinyTuya, the reference Tuya library, opens a connection per command by default and keeps one only when
+# asked; many Tuya devices accept very few local connections, so a held one can also lock out the Tuya app.
+# On demand therefore is the default: connect, ask, hang up. Persistent adds push updates and a heartbeat.
+CONF_CONNECTION = "connection"
+CONNECTION_ON_DEMAND = "on_demand"
+CONNECTION_PERSISTENT = "persistent"
+DEFAULT_CONNECTION = CONNECTION_ON_DEMAND
+CONF_SCAN_INTERVAL = "scan_interval"  # seconds between polls
+CONF_HEARTBEAT = "heartbeat_interval"  # seconds of silence before a persistent connection sends a heartbeat
+CONF_LOG_TRAFFIC = "log_traffic"  # log every exchange (command, sequence, return code; never payloads) at INFO
 SCAN_INTERVAL_SECONDS = 30
+DEFAULT_HEARTBEAT_SECONDS = 10
+SCAN_INTERVAL_LIMITS = (10, 3600)
+HEARTBEAT_LIMITS = (5, 60)
 
 # Smart Life / Tuya Smart QR login. These are the values Home Assistant's own Tuya integration
 # sends; the "HA_..." client id is registered to Home Assistant, not to this project (see README).
