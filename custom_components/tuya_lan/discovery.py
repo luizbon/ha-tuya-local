@@ -13,7 +13,8 @@ import json
 import logging
 import socket
 import struct
-from collections.abc import Callable, Iterable
+import time
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 from homeassistant.const import CONF_HOST
@@ -27,6 +28,10 @@ PORTS = (6666, 6667, 7000)  # 7000: some firmwares answer the request there
 REQUEST_PORT = 7000
 REQUEST_EVERY = 2.0  # seconds between requests while scanning
 WATCH_REQUEST_EVERY = 60.0
+SEARCH_TIMEOUT = 4.0  # how long one search for a device that stopped answering listens
+SEARCH_REUSE = 10.0  # several offline devices share one search made within this many seconds
+SEARCH_FIRST_WAIT = 30.0  # wait before searching again for the same device; doubles up to the cap
+SEARCH_MAX_WAIT = 3600.0
 
 
 @dataclass(frozen=True)
@@ -185,22 +190,88 @@ async def async_discover(
     return found
 
 
+def _usable_host(host: str) -> bool:
+    """An announced address is outside data: only a plain unicast IPv4 address may become a device's host."""
+    try:
+        ip = ipaddress.IPv4Address(host)
+    except ValueError:
+        return False
+    return not (ip.is_unspecified or ip.is_loopback or ip.is_multicast or ip.is_reserved or ip == ipaddress.IPv4Address("255.255.255.255"))
+
+
 def async_update_known_hosts(hass: HomeAssistant, devices: Iterable[DiscoveredDevice]) -> list[str]:
     """Point already-added devices at the IP they were just heard on. Returns the device ids changed.
 
+    Devices are matched by device id only. One whose connection is healthy is left alone: it answers where it is.
     A moved device is reloaded so the client reconnects to the new address.
     """
     by_id = {e.unique_id: e for e in hass.config_entries.async_entries(DOMAIN)}
     moved = []
     for dev in devices:
         entry = by_id.get(dev.device_id)
-        if entry is None or entry.data.get(CONF_HOST) == dev.host:
+        if entry is None or entry.data.get(CONF_HOST) == dev.host or not _usable_host(dev.host):
+            continue
+        if getattr(getattr(entry, "runtime_data", None), "healthy", False):
             continue
         hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_HOST: dev.host})
         hass.config_entries.async_schedule_reload(entry.entry_id)
         moved.append(dev.device_id)
-        _LOGGER.info("device %s moved to a new address; entry updated", dev.device_id)
+        _LOGGER.info("device %s moved to %s; entry updated", dev.device_id, dev.host)
     return moved
+
+
+class Backoff:
+    """How long to leave an offline device alone between searches: first, then doubling up to a cap."""
+
+    def __init__(self, first: float = SEARCH_FIRST_WAIT, factor: float = 2.0, cap: float = SEARCH_MAX_WAIT) -> None:
+        self._first, self._factor, self._cap = first, factor, cap
+        self.reset()
+
+    def reset(self) -> None:
+        self._wait = self._first
+        self._not_before = float("-inf")
+
+    def due(self, now: float) -> bool:
+        return now >= self._not_before
+
+    def failed(self, now: float) -> None:
+        """A search was made at ``now``: no search before the current wait has passed, then wait longer."""
+        self._not_before = now + self._wait
+        self._wait = min(self._wait * self._factor, self._cap)
+
+
+class HostLocator:
+    """One shared network search for all offline devices: concurrent callers wait for the same scan, and a
+    recent result is reused, so many offline devices cost one scan, not one each."""
+
+    def __init__(
+        self,
+        scan: Callable[..., Awaitable[Mapping[str, DiscoveredDevice]]] | None = None,
+        targets: Iterable[RequestTarget] | None = None,
+        timeout: float = SEARCH_TIMEOUT,
+        reuse_for: float = SEARCH_REUSE,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._scan = scan or async_discover
+        self._targets = None if targets is None else tuple(targets)
+        self._timeout, self._reuse_for, self._clock = timeout, reuse_for, clock
+        self._lock = asyncio.Lock()
+        self._result: Mapping[str, DiscoveredDevice] = {}
+        self._at: float | None = None
+
+    async def async_scan(self) -> Mapping[str, DiscoveredDevice]:
+        """Devices heard (broadcasts plus the v3.5 request), by device id. Never raises."""
+        async with self._lock:
+            now = self._clock()
+            if self._at is not None and now - self._at < self._reuse_for:
+                return self._result
+            try:
+                self._result = await self._scan(timeout=self._timeout, targets=self._targets)
+            except Exception as err:  # noqa: BLE001 - a failed search must not break the coordinator
+                _LOGGER.debug("device search failed: %s", err)
+                self._result = {}
+            self._at = self._clock()
+            return self._result
 
 
 class DiscoveryWatcher:

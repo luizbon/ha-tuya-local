@@ -220,3 +220,91 @@ async def test_the_watcher_keeps_asking_so_a_moved_v35_device_is_followed(socket
 async def test_an_unusable_interface_does_not_break_a_scan(socket_enabled):
     found = await async_discover(timeout=0.05, ports=(), targets=[RequestTarget("203.0.113.1", "203.0.113.255")])
     assert found == {}
+
+
+# -- searching for a device that stopped answering -----------------------------
+
+
+def test_backoff_grows_caps_and_resets():
+    from custom_components.tuya_lan.discovery import Backoff
+
+    b = Backoff(first=30, factor=2, cap=100)
+    assert b.due(0)
+    b.failed(0)
+    assert not b.due(29) and b.due(30)
+    b.failed(30)  # next wait 60
+    assert not b.due(89) and b.due(90)
+    b.failed(90)  # 120 capped to 100
+    assert not b.due(189) and b.due(190)
+    b.reset()
+    assert b.due(190)
+    b.failed(190)
+    assert not b.due(219) and b.due(220)  # back to the first wait
+
+
+async def test_locator_shares_one_scan_between_callers_and_reuses_a_fresh_result():
+    from custom_components.tuya_lan.discovery import DiscoveredDevice, HostLocator
+
+    calls = []
+
+    async def scan(**kw):
+        calls.append(kw)
+        await asyncio.sleep(0)
+        return {"a": DiscoveredDevice("a", "10.0.0.5", "3.3")}
+
+    now = [0.0]
+    loc = HostLocator(scan, targets=(), timeout=4.0, reuse_for=10.0, clock=lambda: now[0])
+    first, second = await asyncio.gather(loc.async_scan(), loc.async_scan())
+    assert first == second and set(first) == {"a"} and len(calls) == 1
+    assert calls[0]["timeout"] == 4.0 and calls[0]["targets"] == ()
+    now[0] = 5.0
+    await loc.async_scan()
+    assert len(calls) == 1  # still fresh
+    now[0] = 11.0
+    await loc.async_scan()
+    assert len(calls) == 2
+
+
+async def test_locator_survives_a_failing_scan():
+    from custom_components.tuya_lan.discovery import HostLocator
+
+    async def scan(**kw):
+        raise OSError("no network")
+
+    assert await HostLocator(scan, targets=()).async_scan() == {}
+
+
+def test_update_known_hosts_leaves_a_device_that_still_answers_alone(hass):
+    from unittest.mock import MagicMock, patch
+
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.tuya_lan.const import DOMAIN
+    from custom_components.tuya_lan.discovery import DiscoveredDevice, async_update_known_hosts
+
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="a", data={"host": "10.0.0.1"})
+    entry.add_to_hass(hass)
+    entry.runtime_data = MagicMock(healthy=True)
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        assert async_update_known_hosts(hass, [DiscoveredDevice("a", "10.0.0.9", "3.3")]) == []
+        reload.assert_not_called()
+        entry.runtime_data = MagicMock(healthy=False)
+        assert async_update_known_hosts(hass, [DiscoveredDevice("a", "10.0.0.9", "3.3")]) == ["a"]
+    assert entry.data["host"] == "10.0.0.9"
+
+
+@pytest.mark.parametrize("bad", ["", "not-an-ip", "0.0.0.0", "255.255.255.255", "127.0.0.1", "224.0.0.1", "fe80::1"])
+def test_update_known_hosts_ignores_an_announced_address_that_is_not_a_unicast_ipv4(hass, bad):
+    from unittest.mock import patch
+
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.tuya_lan.const import DOMAIN
+    from custom_components.tuya_lan.discovery import DiscoveredDevice, async_update_known_hosts
+
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="a", data={"host": "10.0.0.1"})
+    entry.add_to_hass(hass)
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        assert async_update_known_hosts(hass, [DiscoveredDevice("a", bad, "3.3")]) == []
+    assert entry.data["host"] == "10.0.0.1"
+    reload.assert_not_called()

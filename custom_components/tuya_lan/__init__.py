@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant, callback
 
 from .const import DOMAIN
 from .coordinator import TuyaLocalCoordinator
-from .discovery import DiscoveredDevice, DiscoveryWatcher, async_request_targets, async_update_known_hosts
+from .discovery import DiscoveredDevice, DiscoveryWatcher, HostLocator, async_request_targets, async_update_known_hosts
 from .profiles import resolve_profile
 
 type TuyaLocalConfigEntry = ConfigEntry[TuyaLocalCoordinator]
@@ -17,8 +17,8 @@ type TuyaLocalConfigEntry = ConfigEntry[TuyaLocalCoordinator]
 
 async def async_setup_entry(hass: HomeAssistant, entry: TuyaLocalConfigEntry) -> bool:
     # Start listening first: a device that moved cannot pass its first refresh until its IP is updated.
-    await _async_watch(hass, entry)
-    coordinator = TuyaLocalCoordinator(hass, entry)
+    state = await _async_watch(hass, entry)
+    coordinator = TuyaLocalCoordinator(hass, entry, locator=state.locator)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     profile = resolve_profile(entry.data)
@@ -40,7 +40,7 @@ def _options_listener(applied: dict):
     return listener
 
 
-async def _async_watch(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def _async_watch(hass: HomeAssistant, entry: ConfigEntry) -> _Watch:
     """One shared listener for all entries: it follows devices whose DHCP lease changed."""
     state = hass.data.get(DOMAIN)
     if state is None:
@@ -49,15 +49,18 @@ async def _async_watch(hass: HomeAssistant, entry: ConfigEntry) -> None:
         def on_device(dev: DiscoveredDevice) -> None:
             async_update_known_hosts(hass, [dev])
 
-        state = hass.data[DOMAIN] = _Watch(DiscoveryWatcher(on_device, targets=await async_request_targets(hass)), set())
+        targets = await async_request_targets(hass)
+        state = hass.data[DOMAIN] = _Watch(DiscoveryWatcher(on_device, targets=targets), set(), HostLocator(targets=targets))
         await state.watcher.async_start()
     state.entries.add(entry.entry_id)
+    return state
 
 
 @dataclass
 class _Watch:
     watcher: DiscoveryWatcher
     entries: set[str]
+    locator: HostLocator
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: TuyaLocalConfigEntry) -> bool:

@@ -10,6 +10,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.tuya_lan import protocol as p
+from custom_components.tuya_lan import _Watch
 from custom_components.tuya_lan.const import DOMAIN
 from custom_components.tuya_lan.discovery import DiscoveredDevice
 
@@ -276,10 +277,121 @@ async def test_watcher_is_shared_and_stopped_with_the_last_entry(hass, device):
         from custom_components.tuya_lan.discovery import DiscoveredDevice
 
         with patch.object(hass.config_entries, "async_schedule_reload") as reload:
-            started[0].on_device(DiscoveredDevice("dev1", "10.1.1.1", "3.3"))  # a broadcast from the moved device
+            started[0].on_device(DiscoveredDevice("dev1", "10.1.1.1", "3.3"))  # heard elsewhere, but it still answers here
+            assert one.data["host"] == "127.0.0.1"
+            device.silent = True
+            one.runtime_data.client.timeout = 0.2
+            await one.runtime_data.async_refresh()
+            started[0].on_device(DiscoveredDevice("dev1", "10.1.1.1", "3.3"))  # now it has really gone quiet
         assert one.data["host"] == "10.1.1.1"
         reload.assert_called_once_with(one.entry_id)
         assert await hass.config_entries.async_unload(one.entry_id)
         assert not stopped
         assert await hass.config_entries.async_unload(two.entry_id)
         assert stopped == started
+
+
+# -- a device that moved: search the network when its last known IP stops answering --
+
+
+class _Locator:
+    def __init__(self, found):
+        self.found, self.scans = found, 0
+
+    async def async_scan(self):
+        self.scans += 1
+        return self.found
+
+
+async def _entry_with_locator(hass, device, locator, clock):
+    from custom_components.tuya_lan.coordinator import TuyaLocalCoordinator
+
+    entry = MockConfigEntry(domain=DOMAIN, data=entry_data(device), unique_id="dev1", title="Lamp")
+    entry.add_to_hass(hass)
+    hass.data[DOMAIN] = _Watch(None, set(), locator)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coord = entry.runtime_data
+    coord._clock = clock
+    coord.client.timeout = 0.2
+    return entry, coord
+
+
+async def test_a_dropped_device_is_searched_for_and_the_entry_follows_it(hass, device):
+    locator = _Locator({"dev1": DiscoveredDevice("dev1", "192.168.1.77", "3.3"), "other": DiscoveredDevice("other", "192.168.1.9", "3.3")})
+    entry, coord = await _entry_with_locator(hass, device, locator, lambda: 1000.0)
+    assert locator.scans == 0  # healthy: never scans
+    device.silent = True
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        await coord.async_refresh()
+        await hass.async_block_till_done()
+    assert locator.scans == 1
+    assert entry.data["host"] == "192.168.1.77"
+    reload.assert_called_once_with(entry.entry_id)
+
+
+async def test_a_device_not_found_keeps_its_ip_and_the_search_backs_off(hass, device):
+    locator = _Locator({"other": DiscoveredDevice("other", "192.168.1.9", "3.3")})
+    now = [1000.0]
+    entry, coord = await _entry_with_locator(hass, device, locator, lambda: now[0])
+    device.silent = True
+    for _ in range(3):
+        await coord.async_refresh()
+    assert locator.scans == 1  # the next two refreshes are inside the wait
+    assert entry.data["host"] == "127.0.0.1"
+    now[0] += 31
+    await coord.async_refresh()
+    assert locator.scans == 2
+    now[0] += 31
+    await coord.async_refresh()
+    assert locator.scans == 2  # the wait doubled
+    now[0] += 40
+    await coord.async_refresh()
+    assert locator.scans == 3
+
+
+async def test_recovery_resets_the_backoff(hass, device):
+    locator = _Locator({})
+    now = [1000.0]
+    entry, coord = await _entry_with_locator(hass, device, locator, lambda: now[0])
+    device.silent = True
+    await coord.async_refresh()
+    device.silent = False
+    await coord.async_refresh()
+    assert coord.last_update_success
+    device.silent = True
+    await coord.async_refresh()
+    assert locator.scans == 2  # no wait left over from the earlier outage
+
+
+async def test_a_device_that_reports_its_current_ip_is_not_moved(hass, device):
+    locator = _Locator({"dev1": DiscoveredDevice("dev1", "127.0.0.1", "3.3")})
+    entry, coord = await _entry_with_locator(hass, device, locator, lambda: 1000.0)
+    device.silent = True
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        await coord.async_refresh()
+    assert entry.data["host"] == "127.0.0.1"
+    reload.assert_not_called()
+
+
+async def test_a_healthy_device_is_never_scanned_for_or_moved(hass, device):
+    locator = _Locator({"dev1": DiscoveredDevice("dev1", "192.168.1.77", "3.3")})
+    entry, coord = await _entry_with_locator(hass, device, locator, lambda: 1000.0)
+    await coord.async_refresh()
+    assert locator.scans == 0 and coord.healthy
+    assert entry.data["host"] == "127.0.0.1"
+
+
+async def test_an_ip_taken_over_by_another_device_triggers_the_search(hass, device):
+    stranger = FakeDevice("fedcba9876543210", "3.3", {"1": True})  # answers, but with another key: not our device
+    await stranger.start()
+    try:
+        locator = _Locator({"dev1": DiscoveredDevice("dev1", "192.168.1.77", "3.3")})
+        entry, coord = await _entry_with_locator(hass, device, locator, lambda: 1000.0)
+        await coord.client.close()
+        coord.client.port = stranger.port  # the old IP now belongs to somebody else
+        await coord.async_refresh()
+        assert not coord.healthy and locator.scans == 1
+        assert entry.data["host"] == "192.168.1.77"
+    finally:
+        await stranger.stop()
