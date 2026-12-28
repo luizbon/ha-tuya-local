@@ -180,15 +180,7 @@ class TuyaLocalClient:
         was_current = session is self._session
         if was_current:
             self._session = None
-        current = asyncio.current_task()
-        for task in session.tasks:
-            if task is not current:
-                task.cancel()
-        session.writer.close()
-        try:
-            await session.writer.wait_closed()
-        except (OSError, asyncio.CancelledError):
-            pass
+        await self._close_transport(session)
         failure = err or p.TuyaConnectionError("connection closed")
         for fut in session.pending.values():
             if not fut.done():
@@ -199,6 +191,18 @@ class TuyaLocalClient:
             self.stats.disconnects += 1
             if self.on_disconnect:
                 self.on_disconnect()
+
+    @staticmethod
+    async def _close_transport(session: _Session) -> None:
+        current = asyncio.current_task()
+        for task in session.tasks:
+            if task is not current:
+                task.cancel()
+        session.writer.close()
+        try:
+            await session.writer.wait_closed()
+        except (OSError, asyncio.CancelledError):
+            pass
 
     # -- wire ------------------------------------------------------------
 
